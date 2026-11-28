@@ -53,8 +53,8 @@ Windows, Visual Studio 2022 (x64), CMake 3.20 or later, Python 3:
     python build.py
 
 It builds `build/Release/mu_media.dll`, `MeleeUnlockedMedia.exe` and the Together unit test (and runs it), then
-writes `dist/SHFFL.zip` and prints its SHA-256 (the value the launcher's catalog pins). The build is
-reproducible (`/Brepro`, fixed zip dates): the same sources give the same zip.
+writes `dist/SHFFL.zip` and prints its SHA-256 (the value the launcher's catalog pins). The binaries carry no
+time stamps (`/Brepro`) and the zip has fixed dates, so a rebuild of the same sources aims at the same SHA-256.
 
 `python build.py --refusal-tests` also builds two plugins the game must refuse (another interface version, another
 Dear ImGui), for testing the game's side.
