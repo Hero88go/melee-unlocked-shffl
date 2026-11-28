@@ -42,9 +42,9 @@ refuses the plugin, writes one line in its log and runs as without it.
 
 | This release | Melee Unlocked | MU_PLUGIN_API | Dear ImGui |
 |---|---|---|---|
-| 1.0.0 | the first release with plugin interface 1 (after 1.0.36) | 1 | 1.92.8 |
+| 1.0.0 | 1.0.40 and later with plugin interface 1 | 1 | 1.92.8 |
 
-`sdk/` holds copies of the game headers the plugin builds against, taken from Melee Unlocked 1.0.36 with plugin interface 1.
+`sdk/` holds copies of the game headers the plugin builds against, taken from Melee Unlocked 1.0.40 (plugin interface 1).
 
 ## Build
 
