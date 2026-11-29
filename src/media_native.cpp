@@ -9,6 +9,7 @@
 #include <wrl/client.h>
 #include <wrl/implements.h>
 #include <nlohmann/json.hpp>
+#include "media_json.h"
 
 #include <algorithm>
 #include <atomic>
@@ -123,12 +124,12 @@ Names spotify_names(const std::string& kind, const std::string& id) {
   json d = json::parse(page.substr(a + 51, b - a - 51), nullptr, false);
   try {
     const json& ent = d["props"]["pageProps"]["state"]["data"]["entity"];
-    n.title = ent.value("name", "");
-    n.subtitle = ent.value("subtitle", "");
+    n.title = jv(ent, "name", "");
+    n.subtitle = jv(ent, "subtitle", "");
     if (n.subtitle.empty() && ent.count("artists") && ent["artists"].is_array() && !ent["artists"].empty()) {
-      for (const auto& ar : ent["artists"]) { if (!n.subtitle.empty()) n.subtitle += ", "; n.subtitle += ar.value("name", ""); }
+      for (const auto& ar : ent["artists"]) { if (!n.subtitle.empty()) n.subtitle += ", "; n.subtitle += jv(ar, "name", ""); }
     }
-    n.duration_ms = ent.value("duration", 0u);
+    n.duration_ms = jv(ent, "duration", 0u);
   } catch (...) {}
   return n;
 }
@@ -150,18 +151,18 @@ Episode resolve(const std::string& id) {
   json d = json::parse(page.substr(a + 51, b - a - 51), nullptr, false);
   try {
     const json& ent = d["props"]["pageProps"]["state"]["data"]["entity"];
-    e.title = ent.value("name", "");
-    e.show = ent.value("subtitle", "");
-    e.duration_ms = ent.value("duration", 0u);
+    e.title = jv(ent, "name", "");
+    e.show = jv(ent, "subtitle", "");
+    e.duration_ms = jv(ent, "duration", 0u);
     if (ent.count("relatedEntityCoverArt") && ent["relatedEntityCoverArt"].is_array() && !ent["relatedEntityCoverArt"].empty())
-      e.art = ent["relatedEntityCoverArt"][std::min<size_t>(1, ent["relatedEntityCoverArt"].size() - 1)].value("url", "");
+      e.art = jv(ent["relatedEntityCoverArt"][std::min<size_t>(1, ent["relatedEntityCoverArt"].size() - 1)], "url", "");
   } catch (...) {}
   if (e.title.empty() || e.show.empty()) { e.why = "no names in the embed data"; return done(); }
   // 2. Apple's open podcast directory: the show's feed (the same name, else the first answer).
   json found = json::parse(fetch("https://itunes.apple.com/search?media=podcast&entity=podcast&limit=8&term=" + url_encode(e.show), 1u << 20), nullptr, false);
   std::vector<std::string> feeds;
   if (found.is_object() && found.count("results") && found["results"].is_array()) {
-    for (const auto& r : found["results"]) if (norm(r.value("collectionName", "")) == norm(e.show) && !r.value("feedUrl", "").empty()) feeds.push_back(r.value("feedUrl", ""));
+    for (const auto& r : found["results"]) if (norm(jv(r, "collectionName", "")) == norm(e.show) && !jv(r, "feedUrl", "").empty()) feeds.push_back(jv(r, "feedUrl", ""));
   }
   if (feeds.empty()) { e.why = "no open feed for \"" + e.show + "\" (a Spotify-only show)"; return done(); }
   // 3. The feed: the episode of the same name (or, failing that, the same length within 2 s and a shared start).

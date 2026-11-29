@@ -15,6 +15,7 @@
 #include <audiopolicy.h>
 #include <wrl.h>
 #include <nlohmann/json.hpp>
+#include "media_json.h"
 
 #include <atomic>
 #include <cctype>
@@ -592,7 +593,7 @@ void fetch_art(const std::string& url) {
 void on_player_message(const std::string& s) {
   json j = json::parse(s, nullptr, false);
   if (j.is_discarded() || !j.is_object()) return;
-  const std::string t = j.value("t", "");
+  const std::string t = jv(j, "t", "");
   if (t == "hello") {
     g_player_ready = true;
     for (const std::string& js : g_player_queue) g_player.web->ExecuteScript(wide(js).c_str(), nullptr);
@@ -603,17 +604,17 @@ void on_player_message(const std::string& s) {
   }
   // Volume follows the browser's audio processes, which start with the first sound.
   static uint64_t next_volume = 0;
-  if (t == "state" && j.value("playing", false) && now_ms() >= next_volume) { apply_volume(); next_volume = now_ms() + 3000; }
-  if (t == "state" && !j.value("art", "").empty()) fetch_art(j.value("art", ""));
-  if (t == "state") { g_web_id = j.value("id", ""); g_web_pos = j.value("pos", 0u); g_web_playing = j.value("playing", false); }
+  if (t == "state" && jv(j, "playing", false) && now_ms() >= next_volume) { apply_volume(); next_volume = now_ms() + 3000; }
+  if (t == "state" && !jv(j, "art", "").empty()) fetch_art(jv(j, "art", ""));
+  if (t == "state") { g_web_id = jv(j, "id", ""); g_web_pos = jv(j, "pos", 0u); g_web_playing = jv(j, "playing", false); }
   // Spotify in the browser player: the artist (or show) from the embed page, once per item.
-  if (t == "state" && j.value("service", "") == "spotify" && j.value("artist", "").empty() && !j.value("id", "").empty()) {
+  if (t == "state" && jv(j, "service", "") == "spotify" && jv(j, "artist", "").empty() && !jv(j, "id", "").empty()) {
     static std::mutex mu; static std::map<std::string, std::string> names; static std::set<std::string> asked;
-    const std::string key = j.value("kind", "") + ":" + j.value("id", "");
+    const std::string key = jv(j, "kind", "") + ":" + jv(j, "id", "");
     std::lock_guard<std::mutex> lk(mu);
     if (auto it = names.find(key); it != names.end()) j["artist"] = it->second;
     else if (asked.insert(key).second)
-      std::thread([kind = j.value("kind", ""), id = j.value("id", ""), key] {
+      std::thread([kind = jv(j, "kind", ""), id = jv(j, "id", ""), key] {
         CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         const auto n = launcher::media_native::spotify_names(kind, id);
         CoUninitialize();
@@ -641,10 +642,10 @@ int g_cap = 720;                     // the video quality cap the game asked for
 bool sound_only() { return g_mode == Mode::Audio || g_mode == Mode::Hidden; }
 bool no_native() { return host::test_env::getenv("MELEE_TEST_MEDIA_NO_NATIVE") != nullptr; }
 bool native_candidate(const json& o) {   // a Spotify episode, sound only
-  return o.value("service", "") == "spotify" && o.value("kind", "") == "episode" && sound_only() && !no_native();
+  return jv(o, "service", "") == "spotify" && jv(o, "kind", "") == "episode" && sound_only() && !no_native();
 }
 bool yt_candidate(const json& o) {
-  return o.value("service", "") == "youtube" && !g_captions && !no_native() && mn::ytdlp_found();
+  return jv(o, "service", "") == "youtube" && !g_captions && !no_native() && mn::ytdlp_found();
 }
 void web_load(const json& o) { player_script("mu.load(" + o.dump() + ")"); }
 void native_stop() {
@@ -656,8 +657,8 @@ void native_stop() {
   log("native: stopped");
 }
 void native_try(const json& o) {
-  g_native_wait = o.value("id", "");
-  const bool yt = o.value("service", "") == "youtube";
+  g_native_wait = jv(o, "id", "");
+  const bool yt = jv(o, "service", "") == "youtube";
   log("native: looking up %s %s", g_native_wait.c_str(), yt ? "with yt-dlp" : "in the show's open feed");
   if (yt)
     std::thread([id = g_native_wait, cap = g_cap] {
@@ -690,8 +691,8 @@ json start_from(const std::string& id) {
   return o;
 }
 bool native_start(const NativeMeta& m, const std::string& audio, const json& o) {
-  const uint32_t pos = o.value("pos", 0u);
-  const bool play = o.value("play", true);
+  const uint32_t pos = jv(o, "pos", 0u);
+  const bool play = jv(o, "play", true);
   if (!mn::open(audio, pos, play, g_hidden_test)) return false;
   g_native = true;
   g_meta = m;
@@ -709,7 +710,7 @@ void native_found(mn::Episode* raw) {
   std::unique_ptr<mn::Episode> e(raw);
   if (e->id != g_native_wait) return;
   g_native_wait.clear();
-  if (g_load.value("id", "") != e->id) return;   // moved on meanwhile
+  if (jv(g_load, "id", "") != e->id) return;   // moved on meanwhile
   if (!sound_only()) { if (g_web_id != e->id) web_load(g_load); return; }   // a picture was asked meanwhile: the browser
   const json o = start_from(e->id);
   NativeMeta m{"spotify", "episode", e->id, e->title, e->show, e->art, "", e->duration_ms};
@@ -722,7 +723,7 @@ void yt_found(mn::Video* raw) {
   std::unique_ptr<mn::Video> v(raw);
   if (v->id != g_native_wait) return;
   g_native_wait.clear();
-  if (g_load.value("id", "") != v->id || g_captions) { if (g_captions && g_web_id != v->id) web_load(g_load); return; }
+  if (jv(g_load, "id", "") != v->id || g_captions) { if (g_captions && g_web_id != v->id) web_load(g_load); return; }
   const json o = start_from(v->id);
   NativeMeta m{"youtube", "video", v->id, v->title, v->uploader, v->thumbnail, v->picture, v->duration_ms};
   if (!v->why.empty() || !native_start(m, v->audio, o)) {
@@ -754,10 +755,10 @@ void on_browse_source(ICoreWebView2* web) {
 void on_spotify_message(const std::string& s) {
   json j = json::parse(s, nullptr, false);
   if (j.is_discarded() || !j.is_object()) return;
-  if (j.value("t", "") == "api") {
-    const int status = j.value("status", 0);
+  if (jv(j, "t", "") == "api") {
+    const int status = jv(j, "status", 0);
     static int last_status = -1;
-    if (status != last_status) { log("spotify api %s: status %d", j.value("op", "").c_str(), status); last_status = status; }
+    if (status != last_status) { log("spotify api %s: status %d", jv(j, "op", "").c_str(), status); last_status = status; }
     report(j);
   }
 }
@@ -823,15 +824,15 @@ void spotify_api(const std::string& op, const std::string& method, const std::st
 void handle_command(const std::string& s) {
   json j = json::parse(s, nullptr, false);
   if (j.is_discarded() || !j.is_object()) return;
-  const std::string cmd = j.value("cmd", "");
+  const std::string cmd = jv(j, "cmd", "");
   if (cmd != "ping" && cmd != "app_state") log("command %s", cmd.c_str());
   if (cmd == "load") {
     // Only an id this window can check: the address is built here, for the two sites alone.
-    const std::string sv = j.value("service", ""), kd = j.value("kind", ""), id = j.value("id", "");
+    const std::string sv = jv(j, "service", ""), kd = jv(j, "kind", ""), id = jv(j, "id", "");
     const msync::Service service = sv == "youtube" ? msync::Service::YouTube : sv == "spotify" ? msync::Service::Spotify : msync::Service::None;
     const msync::Kind kind = kd == "track" ? msync::Kind::Track : kd == "episode" ? msync::Kind::Episode : msync::Kind::Video;
     if (!msync::valid_id(service, kind, id)) { log("load refused: %s %s %s", sv.c_str(), kd.c_str(), id.c_str()); return; }
-    json o = {{"service", sv}, {"kind", kd}, {"id", id}, {"pos", j.value("pos", 0)}, {"play", j.value("play", true)}, {"title", j.value("title", "")}};
+    json o = {{"service", sv}, {"kind", kd}, {"id", id}, {"pos", jv(j, "pos", 0)}, {"play", jv(j, "play", true)}, {"title", jv(j, "title", "")}};
     g_load = o;
     native_stop();
     if (native_candidate(o) || yt_candidate(o)) native_try(o);
@@ -841,26 +842,26 @@ void handle_command(const std::string& s) {
     else if (cmd == "pause") mn::pause();
     else if (cmd == "toggle") { if (mn::state().playing) mn::pause(); else mn::play(); }
     else if (cmd == "stop") { native_stop(); g_load = json(); report({{"t", "state"}, {"service", ""}, {"playing", false}}); }
-    else { const uint32_t at = (uint32_t)std::max<int64_t>(0, j.value("pos", (int64_t)0)); mn::seek(at); mn::video_seek(at); }
+    else { const uint32_t at = (uint32_t)std::max<int64_t>(0, jv(j, "pos", (int64_t)0)); mn::seek(at); mn::video_seek(at); }
     native_report();
   } else if (cmd == "play" || cmd == "pause" || cmd == "toggle" || cmd == "stop") {
     player_script("mu." + cmd + "()", false);
   } else if (cmd == "seek") {
-    player_script("mu.seek(" + std::to_string(std::max<int64_t>(0, j.value("pos", (int64_t)0))) + ")", false);
+    player_script("mu.seek(" + std::to_string(std::max<int64_t>(0, jv(j, "pos", (int64_t)0))) + ")", false);
   } else if (cmd == "volume") {
-    g_volume = std::clamp(j.value("v", 100), 0, 100);
+    g_volume = std::clamp(jv(j, "v", 100), 0, 100);
     player_script("mu.volume(" + std::to_string(g_volume) + ")", false);
     if (g_native) mn::volume(g_volume);
     apply_volume();
   } else if (cmd == "mode") {
-    const std::string m = j.value("mode", "hidden");
+    const std::string m = jv(j, "mode", "hidden");
     if (j.count("rect") && j["rect"].is_array() && j["rect"].size() == 4) {
       g_rect = RECT{j["rect"][0].get<LONG>(), j["rect"][1].get<LONG>(), j["rect"][2].get<LONG>(), j["rect"][3].get<LONG>()};
       g_user_moved = false;
     }
     if (m == "browse") {
-      g_browse_site = j.value("site", "youtube");
-      const std::string q = j.value("q", "");
+      g_browse_site = jv(j, "site", "youtube");
+      const std::string q = jv(j, "q", "");
       std::wstring url = g_browse_site == "spotify" ? L"https://open.spotify.com/" : L"https://www.youtube.com/";
       if (!q.empty()) {
         std::string enc;
@@ -875,7 +876,7 @@ void handle_command(const std::string& s) {
     } else {
       set_mode(m == "mini" ? Mode::Mini : m == "big" ? Mode::Big : m == "audio" ? Mode::Audio : Mode::Hidden);
       // Native <-> browser: a picture needs the browser; sound only of a Spotify episode needs none.
-      if (!g_native_wait.empty() && !sound_only() && g_load.value("service", "") == "spotify") {   // looking it up, now a picture
+      if (!g_native_wait.empty() && !sound_only() && jv(g_load, "service", "") == "spotify") {   // looking it up, now a picture
         g_native_wait.clear();
         web_load(g_load);
       } else if (g_native && !sound_only() && g_meta.service == "youtube") {
@@ -888,12 +889,12 @@ void handle_command(const std::string& s) {
         native_stop();
         web_load(o);
         log("native: picture asked, the browser takes over at %u ms", st.position_ms);
-      } else if (!g_native && g_native_wait.empty() && !g_load.is_null() && native_candidate(g_load) && g_web_id == g_load.value("id", "")) {
+      } else if (!g_native && g_native_wait.empty() && !g_load.is_null() && native_candidate(g_load) && g_web_id == jv(g_load, "id", "")) {
         native_try(g_load);   // the browser plays on until the native player has it
       }
     }
   } else if (cmd == "captions") {
-    g_captions = j.value("on", false);
+    g_captions = jv(j, "on", false);
     // YouTube's captions live in its own player: captions on moves a native YouTube video there, off brings it back
     if (g_captions && g_native && g_meta.service == "youtube") {
       const mn::State st = mn::state();
@@ -907,8 +908,8 @@ void handle_command(const std::string& s) {
     if (g_captions) SetTimer(g_win, kCaptionTimer, 200, nullptr);
     else { KillTimer(g_win, kCaptionTimer); g_caption_text.clear(); report({{"t", "cc"}, {"text", ""}}); }
   } else if (cmd == "quality") {
-    g_cap = std::clamp(j.value("px", 720), 0, 2160);
-    player_script("mu.quality(" + std::to_string(std::clamp(j.value("px", 720), 0, 2160)) + ")", false);
+    g_cap = std::clamp(jv(j, "px", 720), 0, 2160);
+    player_script("mu.quality(" + std::to_string(std::clamp(jv(j, "px", 720), 0, 2160)) + ")", false);
   } else if (cmd == "spotify_signin") {
     g_browse_site = "spotify";
     g_browse_home.clear();
@@ -917,21 +918,21 @@ void handle_command(const std::string& s) {
     sign_out_spotify();
   } else if (cmd == "app") {
     // The Spotify app's remote (way 3). Ids are checked as everywhere else.
-    const std::string op = j.value("op", "");
+    const std::string op = jv(j, "op", "");
     if (op == "state") spotify_api("state", "GET", "/me/player", nullptr);
     else if (op == "play") spotify_api("play", "PUT", "/me/player/play", nullptr);
     else if (op == "pause") spotify_api("pause", "PUT", "/me/player/pause", nullptr);
     else if (op == "next") spotify_api("next", "POST", "/me/player/next", nullptr);
     else if (op == "previous") spotify_api("previous", "POST", "/me/player/previous", nullptr);
-    else if (op == "seek") spotify_api("seek", "PUT", "/me/player/seek?position_ms=" + std::to_string(std::max<int64_t>(0, j.value("pos", (int64_t)0))), nullptr);
-    else if (op == "volume") spotify_api("volume", "PUT", "/me/player/volume?volume_percent=" + std::to_string(std::clamp(j.value("v", 100), 0, 100)), nullptr);
+    else if (op == "seek") spotify_api("seek", "PUT", "/me/player/seek?position_ms=" + std::to_string(std::max<int64_t>(0, jv(j, "pos", (int64_t)0))), nullptr);
+    else if (op == "volume") spotify_api("volume", "PUT", "/me/player/volume?volume_percent=" + std::to_string(std::clamp(jv(j, "v", 100), 0, 100)), nullptr);
     else if (op == "play_item") {
-      const std::string kd = j.value("kind", ""), id = j.value("id", "");
+      const std::string kd = jv(j, "kind", ""), id = jv(j, "id", "");
       const msync::Kind kind = kd == "episode" ? msync::Kind::Episode : msync::Kind::Track;
       if (!msync::valid_id(msync::Service::Spotify, kind, id)) return;
-      spotify_api("play_item", "PUT", "/me/player/play", json{{"uris", {"spotify:" + kd + ":" + id}}, {"position_ms", std::max<int64_t>(0, j.value("pos", (int64_t)0))}});
+      spotify_api("play_item", "PUT", "/me/player/play", json{{"uris", {"spotify:" + kd + ":" + id}}, {"position_ms", std::max<int64_t>(0, jv(j, "pos", (int64_t)0))}});
     } else if (op == "search") {
-      std::string q = j.value("q", ""), enc;
+      std::string q = jv(j, "q", ""), enc;
       for (unsigned char c : q) {
         if (std::isalnum(c)) enc.push_back((char)c);
         else { char b[4]; std::snprintf(b, sizeof b, "%%%02X", c); enc += b; }
@@ -941,17 +942,17 @@ void handle_command(const std::string& s) {
   } else if (cmd == "results") {
     // A YouTube search for the controller's list (the game's on-screen keyboard).
     std::string enc;
-    for (unsigned char c : j.value("q", std::string())) {
+    for (unsigned char c : jv(j, "q", std::string())) {
       if (std::isalnum(c)) enc.push_back((char)c);
       else { char b[4]; std::snprintf(b, sizeof b, "%%%02X", c); enc += b; }
     }
     if (enc.empty()) return;
     // Spotify's own search page answers signed out too (songs, episodes, playlists, albums).
-    if (j.value("site", "youtube") == "spotify") start_reading(3, wide("https://open.spotify.com/search/" + enc));
+    if (jv(j, "site", "youtube") == "spotify") start_reading(3, wide("https://open.spotify.com/search/" + enc));
     else start_reading(0, wide("https://www.youtube.com/results?search_query=" + enc));
   } else if (cmd == "list") {
     // A playlist or album's songs, for the queue: ids checked, the address built here for the two sites alone.
-    const std::string sv = j.value("service", ""), kd = j.value("kind", ""), id = j.value("id", "");
+    const std::string sv = jv(j, "service", ""), kd = jv(j, "kind", ""), id = jv(j, "id", "");
     const msync::Service service = sv == "youtube" ? msync::Service::YouTube : sv == "spotify" ? msync::Service::Spotify : msync::Service::None;
     if (!msync::valid_list_id(service, id) || (service == msync::Service::Spotify && kd != "playlist" && kd != "album")) {
       log("list refused: %s %s %s", sv.c_str(), kd.c_str(), id.c_str());
@@ -1015,35 +1016,35 @@ void read_page() {
       for (auto& it : got["items"]) {
         if (!it.is_object()) continue;
         if (g_read_mode == 3) {
-          const std::string kd = it.value("kind", ""), id = it.value("id", "");
+          const std::string kd = jv(it, "kind", ""), id = jv(it, "id", "");
           const bool list = kd == "playlist" || kd == "album";
           if (list ? !msync::valid_list_id(msync::Service::Spotify, id)
                    : !msync::valid_id(msync::Service::Spotify, kd == "episode" ? msync::Kind::Episode : msync::Kind::Track, id)) continue;
           if (!list && kd != "track" && kd != "episode") continue;
-          items.push_back({{"service", "spotify"}, {"kind", kd}, {"id", id}, {"title", it.value("title", "")},
-                           {"sub", it.value("sub", "").empty() ? (kd == "track" ? "Song" : kd == "episode" ? "Episode" : kd == "album" ? "Album" : "Playlist") : it.value("sub", "")},
+          items.push_back({{"service", "spotify"}, {"kind", kd}, {"id", id}, {"title", jv(it, "title", "")},
+                           {"sub", jv(it, "sub", "").empty() ? (kd == "track" ? "Song" : kd == "episode" ? "Episode" : kd == "album" ? "Album" : "Playlist") : jv(it, "sub", "")},
                            {"len", ""}});
         } else if (g_read_mode == 2) {
           // spotify:track:<id> / spotify:episode:<id>, checked like every id here.
-          const std::string uri = it.value("uri", "");
+          const std::string uri = jv(it, "uri", "");
           const size_t c1 = uri.find(':'), c2 = uri.rfind(':');
           if (c1 == std::string::npos || c2 == c1) continue;
           const std::string kd = uri.substr(c1 + 1, c2 - c1 - 1), id = uri.substr(c2 + 1);
           const msync::Kind k = kd == "episode" ? msync::Kind::Episode : msync::Kind::Track;
           if ((kd != "track" && kd != "episode") || !msync::valid_id(msync::Service::Spotify, k, id)) continue;
-          const int64_t ms = it.value("ms", (int64_t)0);
+          const int64_t ms = jv(it, "ms", (int64_t)0);
           char len[16]; std::snprintf(len, sizeof len, "%d:%02d", (int)(ms / 60000), (int)(ms / 1000 % 60));
-          items.push_back({{"service", "spotify"}, {"kind", kd}, {"id", id}, {"title", it.value("title", "")}, {"sub", it.value("sub", "")}, {"len", ms ? len : ""}});
-        } else if (msync::valid_id(msync::Service::YouTube, msync::Kind::Video, it.value("id", ""))) {
-          items.push_back({{"service", "youtube"}, {"kind", "video"}, {"id", it.value("id", "")}, {"title", it.value("title", "")},
-                           {"sub", it.value("sub", "")}, {"len", it.value("len", "")}});
+          items.push_back({{"service", "spotify"}, {"kind", kd}, {"id", id}, {"title", jv(it, "title", "")}, {"sub", jv(it, "sub", "")}, {"len", ms ? len : ""}});
+        } else if (msync::valid_id(msync::Service::YouTube, msync::Kind::Video, jv(it, "id", ""))) {
+          items.push_back({{"service", "youtube"}, {"kind", "video"}, {"id", jv(it, "id", "")}, {"title", jv(it, "title", "")},
+                           {"sub", jv(it, "sub", "")}, {"len", jv(it, "len", "")}});
         }
       }
     }
     if (items.empty() && !timed_out) return S_OK;   // not there yet: the timer asks again
     KillTimer(g_win, kResultsTimer);
     g_results_until = 0;
-    const std::string name = got.is_object() ? got.value("name", "") : std::string();
+    const std::string name = got.is_object() ? jv(got, "name", "") : std::string();
     log("%s: %zu item(s)%s", g_read_mode == 0 ? "youtube results" : "list", items.size(), items.empty() ? " (none in 10 s)" : "");
     if (g_read_mode == 0 || g_read_mode == 3) report({{"t", "results"}, {"items", items}});
     else report({{"t", "list"}, {"name", name}, {"kind", g_read_list_kind}, {"id", g_read_list_id}, {"items", items}});

@@ -3,6 +3,7 @@
 #include "host.h"
 
 #include <nlohmann/json.hpp>
+#include "media_json.h"
 
 #include <algorithm>
 #include <atomic>
@@ -118,13 +119,13 @@ void lookup(uint64_t gen, std::string title, std::string artist, std::string kin
   const unsigned secs = duration_ms / 1000;
   // exact match first (title, artist, length), then a search close in length
   json j = json::parse(get("/api/get?track_name=" + enc(title) + "&artist_name=" + enc(artist) + (secs ? "&duration=" + std::to_string(secs) : "")), nullptr, false);
-  if (j.is_object() && j.value("syncedLyrics", json()).is_string()) lines = parse_lrc(j["syncedLyrics"].get<std::string>());
+  if (j.is_object() && jv(j, "syncedLyrics", json()).is_string()) lines = parse_lrc(j["syncedLyrics"].get<std::string>());
   if (lines.empty()) {
     json r = json::parse(get("/api/search?track_name=" + enc(title) + "&artist_name=" + enc(artist)), nullptr, false);
     if (r.is_array())
       for (const auto& x : r) {
-        if (!x.value("syncedLyrics", json()).is_string()) continue;
-        const double d = x.value("duration", 0.0);
+        if (!jv(x, "syncedLyrics", json()).is_string()) continue;
+        const double d = jv(x, "duration", 0.0);
         if (secs && d > 0 && std::abs(d - secs) > 4) continue;
         lines = parse_lrc(x["syncedLyrics"].get<std::string>());
         if (!lines.empty()) break;

@@ -7,6 +7,7 @@
 #include "test_env.h"
 
 #include <nlohmann/json.hpp>
+#include "media_json.h"
 
 #include <algorithm>
 #include <atomic>
@@ -278,20 +279,20 @@ int process_volume(const wchar_t* exe_name, int set_percent) {
 void on_report(const std::string& s) {
   json j = json::parse(s, nullptr, false);
   if (j.is_discarded() || !j.is_object()) return;
-  const std::string t = j.value("t", "");
+  const std::string t = jv(j, "t", "");
   std::lock_guard<std::mutex> lk(g_mu);
   if (t == "state") {
     g_window_ready = true;
-    g_win.service = j.value("service", "");
-    g_win.kind = j.value("kind", "");
-    g_win.id = j.value("id", "");
-    g_win.title = j.value("title", "");
-    g_win.artist = j.value("artist", "");
-    g_win.position_ms = (uint32_t)std::max<int64_t>(0, j.value("pos", (int64_t)0));
-    g_win.duration_ms = (uint32_t)std::max<int64_t>(0, j.value("dur", (int64_t)0));
-    g_win.playing = j.value("playing", false);
-    g_win.buffering = j.value("buffering", false);
-    g_win.error = j.value("err", "");
+    g_win.service = jv(j, "service", "");
+    g_win.kind = jv(j, "kind", "");
+    g_win.id = jv(j, "id", "");
+    g_win.title = jv(j, "title", "");
+    g_win.artist = jv(j, "artist", "");
+    g_win.position_ms = (uint32_t)std::max<int64_t>(0, jv(j, "pos", (int64_t)0));
+    g_win.duration_ms = (uint32_t)std::max<int64_t>(0, jv(j, "dur", (int64_t)0));
+    g_win.playing = jv(j, "playing", false);
+    g_win.buffering = jv(j, "buffering", false);
+    g_win.error = jv(j, "err", "");
     g_win.at_ms = now_ms();
     // The end of a song: it played, and now stands at its end. The worker plays the next one in the queue.
     const bool at_end = g_win.duration_ms && g_win.position_ms + 1500 >= g_win.duration_ms && !g_win.playing && !g_win.buffering;
@@ -300,48 +301,48 @@ void on_report(const std::string& s) {
       g_advance = true;
     g_win_was_playing = g_win.playing && !at_end;
   } else if (t == "cc") {
-    g_caption_text = j.value("text", "");
+    g_caption_text = jv(j, "text", "");
   } else if (t == "ready" || t == "hello") {
     g_window_ready = true;
   } else if (t == "mode") {
-    g_browsing = j.value("mode", "") == "browse";
+    g_browsing = jv(j, "mode", "") == "browse";
   } else if (t == "spotify") {
-    g_spotify_connected = j.value("signed_in", false);
+    g_spotify_connected = jv(j, "signed_in", false);
   } else if (t == "picked") {
     // A pick in browse: played in the window, small, the way it was asked.
-    json load = {{"cmd", "load"}, {"service", j.value("service", "")}, {"kind", j.value("kind", "")}, {"id", j.value("id", "")}, {"pos", 0}, {"play", true}};
+    json load = {{"cmd", "load"}, {"service", jv(j, "service", "")}, {"kind", jv(j, "kind", "")}, {"id", jv(j, "id", "")}, {"pos", 0}, {"play", true}};
     g_out.push_back(load.dump());
     g_choice = Source::Window;
     {
-      const Result r{j.value("service", ""), j.value("kind", ""), j.value("id", ""), "", "", ""};
+      const Result r{jv(j, "service", ""), jv(j, "kind", ""), jv(j, "id", ""), "", "", ""};
       const int at = std::min<int>(g_queue.current < 0 ? 0 : g_queue.current + 1, (int)g_queue.items.size());
       g_queue.items.insert(g_queue.items.begin() + at, r);
       g_queue.current = at;
     }
-    if (g_view == View::Audio && j.value("service", "") == "youtube") g_view = View::Small;   // a video picked to be watched
+    if (g_view == View::Audio && jv(j, "service", "") == "youtube") g_view = View::Small;   // a video picked to be watched
     json mode = {{"cmd", "mode"}, {"mode", g_view == View::Small ? "mini" : g_view == View::Big ? "big" : "audio"}};
     const int* r = g_view == View::Big ? g_big : g_small;
     if (g_view != View::Audio && r[2] > r[0]) mode["rect"] = {r[0], r[1], r[2], r[3]};
     g_out.push_back(mode.dump());
-    host::log("media: picked %s %s", j.value("service", "").c_str(), j.value("id", "").c_str());
+    host::log("media: picked %s %s", jv(j, "service", "").c_str(), jv(j, "id", "").c_str());
   } else if (t == "results") {
     if (g_watch_until && now_ms() < g_watch_until) g_watch_go = true;   // watch_here(): the worker plays the match
     g_results.clear();
-    for (const auto& it : j.value("items", json::array()))
-      g_results.push_back({it.value("service", ""), it.value("kind", ""), it.value("id", ""), it.value("title", ""), it.value("sub", ""), it.value("len", "")});
+    for (const auto& it : jv(j, "items", json::array()))
+      g_results.push_back({jv(it, "service", ""), jv(it, "kind", ""), jv(it, "id", ""), jv(it, "title", ""), jv(it, "sub", ""), jv(it, "len", "")});
     g_searching = false;
   } else if (t == "list") {
     std::vector<Result> items;
-    for (const auto& it : j.value("items", json::array()))
-      items.push_back({it.value("service", ""), it.value("kind", ""), it.value("id", ""), it.value("title", ""), it.value("sub", ""), it.value("len", "")});
+    for (const auto& it : jv(j, "items", json::array()))
+      items.push_back({jv(it, "service", ""), jv(it, "kind", ""), jv(it, "id", ""), jv(it, "title", ""), jv(it, "sub", ""), jv(it, "len", "")});
     g_queue.loading = false;
-    host::log("media: list \"%s\": %zu song(s)", j.value("name", "").c_str(), items.size());
+    host::log("media: list \"%s\": %zu song(s)", jv(j, "name", "").c_str(), items.size());
     if (items.empty()) return;
     if (g_list_then == ListThen::Append) {
       g_queue.items.insert(g_queue.items.end(), items.begin(), items.end());
       return;
     }
-    g_queue.name = j.value("name", "");
+    g_queue.name = jv(j, "name", "");
     g_queue.items = std::move(items);
     int start = 0;
     for (size_t i = 0; i < g_queue.items.size(); ++i) if (!g_list_start.empty() && g_queue.items[i].id == g_list_start) start = (int)i;
@@ -350,29 +351,29 @@ void on_report(const std::string& s) {
     g_out.push_back(json({{"cmd", "load"}, {"service", r.service}, {"kind", r.kind}, {"id", r.id}, {"pos", 0}, {"play", true}, {"title", r.title}}).dump());
     g_choice = Source::Window;
   } else if (t == "rect") {
-    const auto r = j.value("rect", json::array());
-    if (r.size() == 4) { for (int i = 0; i < 4; ++i) g_moved_rect[i] = r[i].get<int>(); g_moved = true; }
+    const auto r = jv(j, "rect", json::array());
+    if (r.size() == 4) { for (int i = 0; i < 4; ++i) g_moved_rect[i] = r[i].is_number() ? r[i].get<int>() : 0; g_moved = true; }
   } else if (t == "api") {
-    const std::string op = j.value("op", "");
-    const int status = j.value("status", 0);
+    const std::string op = jv(j, "op", "");
+    const int status = jv(j, "status", 0);
     if (op == "state") {
       if (status == 200 && j["body"].is_object()) {
         const json& b = j["body"];
-        const json& item = b.value("item", json());
+        const json& item = jv(b, "item", json());
         g_api.ok = true;
-        g_api.playing = b.value("is_playing", false);
-        g_api.position_ms = (uint32_t)std::max<int64_t>(0, b.value("progress_ms", (int64_t)0));
+        g_api.playing = jv(b, "is_playing", false);
+        g_api.position_ms = (uint32_t)std::max<int64_t>(0, jv(b, "progress_ms", (int64_t)0));
         g_api.at_ms = now_ms();
         if (item.is_object()) {
-          g_api.id = item.value("id", "");
-          g_api.kind = item.value("type", "track");
-          g_api.title = item.value("name", "");
-          g_api.duration_ms = (uint32_t)std::max<int64_t>(0, item.value("duration_ms", (int64_t)0));
-          const json artists = item.value("artists", json::array());
-          g_api.artist = artists.is_array() && !artists.empty() ? artists[0].value("name", "") : item.value("show", json::object()).value("name", "");
+          g_api.id = jv(item, "id", "");
+          g_api.kind = jv(item, "type", "track");
+          g_api.title = jv(item, "name", "");
+          g_api.duration_ms = (uint32_t)std::max<int64_t>(0, jv(item, "duration_ms", (int64_t)0));
+          const json artists = jv(item, "artists", json::array());
+          g_api.artist = artists.is_array() && !artists.empty() ? jv(artists[0], "name", "") : jv(jv(item, "show", json::object()), "name", "");
         }
-        const json dev = b.value("device", json());
-        if (dev.is_object()) { g_api.device = dev.value("name", ""); g_api.volume = dev.value("volume_percent", -1); }
+        const json dev = jv(b, "device", json());
+        if (dev.is_object()) { g_api.device = jv(dev, "name", ""); g_api.volume = jv(dev, "volume_percent", -1); }
       } else if (status == 204) {
         g_api.ok = true;   // answered: nothing playing anywhere
         g_api.playing = false;
@@ -384,15 +385,15 @@ void on_report(const std::string& s) {
     } else if (op == "search" && status == 200 && j["body"].is_object()) {
       g_results.clear();
       for (const char* key : {"tracks", "episodes"}) {
-        const json list = j["body"].value(key, json::object()).value("items", json::array());
+        const json list = jv(jv(j["body"], key, json::object()), "items", json::array());
         for (const auto& it : list) {
           if (!it.is_object()) continue;
           std::string sub;
-          const json artists = it.value("artists", json::array());
-          if (artists.is_array() && !artists.empty()) sub = artists[0].value("name", "");
-          const int64_t ms = it.value("duration_ms", (int64_t)0);
+          const json artists = jv(it, "artists", json::array());
+          if (artists.is_array() && !artists.empty()) sub = jv(artists[0], "name", "");
+          const int64_t ms = jv(it, "duration_ms", (int64_t)0);
           char len[16]; std::snprintf(len, sizeof len, "%d:%02d", (int)(ms / 60000), (int)(ms / 1000 % 60));
-          g_results.push_back({"spotify", it.value("type", "track"), it.value("id", ""), it.value("name", ""), sub, len});
+          g_results.push_back({"spotify", jv(it, "type", "track"), jv(it, "id", ""), jv(it, "name", ""), sub, len});
         }
       }
       g_searching = false;
@@ -401,7 +402,7 @@ void on_report(const std::string& s) {
     }
   } else if (t == "art") {
     // The player's cover, downloaded by the media window.
-    const std::string b64 = j.value("b64", "");
+    const std::string b64 = jv(j, "b64", "");
     static const std::string k = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     std::vector<uint8_t> out; out.reserve(b64.size() * 3 / 4);
     uint32_t acc = 0; int bits = 0;
@@ -411,10 +412,10 @@ void on_report(const std::string& s) {
       acc = acc << 6 | (uint32_t)v; bits += 6;
       if (bits >= 8) { bits -= 8; out.push_back((uint8_t)(acc >> bits)); }
     }
-    if (!out.empty()) { g_win_cover = std::move(out); g_win_cover_url = j.value("url", ""); ++g_win_cover_id; }
+    if (!out.empty()) { g_win_cover = std::move(out); g_win_cover_url = jv(j, "url", ""); ++g_win_cover_id; }
   } else if (t == "fatal") {
     g_window_failed = true;
-    host::log("media: the media window reports %s", j.value("error", "").c_str());
+    host::log("media: the media window reports %s", jv(j, "error", "").c_str());
   } else if (t == "error") {
     host::log("media: player error %s", s.c_str());
   }
