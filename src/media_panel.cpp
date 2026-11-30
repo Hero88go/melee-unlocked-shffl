@@ -883,6 +883,7 @@ void draw_panel(float x0, float y0, float x1, float y1) {
       const int pages = 5;   // Together always shows: before a connection it says how (owner 11-25: "I don't see a way")
       const stream_ctl::View lib = stream_ctl::view();
       if (g_page >= pages) g_page = 0;
+      { static int logged = -1; if (g_page != logged) { if (logged >= 0) host::log("media: panel page %d", g_page); logged = g_page; } }
       if (ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadL2, false)) { g_page = (g_page + pages - 1) % pages; g_focus_first = true; }
       if (ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadR2, false)) { g_page = (g_page + 1) % pages; g_focus_first = true; }
       {
