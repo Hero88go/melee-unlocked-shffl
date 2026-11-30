@@ -42,6 +42,8 @@
 #include <windows.h>
 #endif
 #include "test_env.h"
+#include "mu_plugin.h"   // MU_PAD_*: the controller actions
+#include "host.h"
 
 namespace host { void* window_native(); void log(const char* fmt, ...); uint32_t retrace_count(); }
 
@@ -80,7 +82,40 @@ struct Saved {
   int caption_size = 1;             // 0 small, 1 medium, 2 large
   int caption_top = 0;              // 0 at the foot, 1 at the top (clear of the damage numbers in a match)
   bool toast = true;
+  // The controller in a match (MU_PAD_*): one button or a combo each, PAD bits. Previous and next default to D-pad
+  // Left and Right; play / pause and the volume have none until picked (owner 11-29: "rebindable ... any combo").
+  uint32_t pad[MU_PAD_ACTIONS] = {0x0001u, 0x0002u, 0u, 0u, 0u};
 } g_saved;
+const char* const kPadKeys[MU_PAD_ACTIONS] = {"pad_previous", "pad_next", "pad_play_pause", "pad_volume_up", "pad_volume_down"};
+void push_pad() { for (int k = 0; k < MU_PAD_ACTIONS; ++k) host::set_pad_action(k, g_saved.pad[k]); }
+// "D-pad Left", "L + R + A": the buttons of a binding by name, in a fixed order.
+std::string pad_name(uint32_t m) {
+  static const struct { uint32_t bit; const char* name; } kNames[] = {{0x1000u, "Start"}, {0x0040u, "L"}, {0x0020u, "R"}, {0x0010u, "Z"},
+      {0x0100u, "A"}, {0x0200u, "B"}, {0x0400u, "X"}, {0x0800u, "Y"}, {0x0008u, "D-pad Up"}, {0x0004u, "D-pad Down"},
+      {0x0001u, "D-pad Left"}, {0x0002u, "D-pad Right"}};
+  std::string s;
+  for (const auto& b : kNames) if (m & b.bit) { if (!s.empty()) s += " + "; s += b.name; }
+  return s.empty() ? std::string("None") : s;
+}
+int g_bind = -1;              // the action being picked, or -1
+int g_bind_phase = 0;         // 0 waiting for every button to be let go, 1 reading what is held
+uint32_t g_bind_seen = 0;     // every button held since the first one
+double g_bind_until = 0;
+uint32_t all_pads() { uint32_t m = 0; for (int p = 0; p < 4; ++p) m |= host::pad_buttons(p); return m & 0x1F7Fu; }
+void save();
+// Picking: let go of everything, hold the button or combo, let go: that is the binding. 6 s with nothing: unchanged.
+void bind_poll() {
+  if (g_bind < 0) return;
+  const uint32_t held = all_pads();
+  if (ImGui::GetTime() > g_bind_until) { g_bind = -1; return; }
+  if (g_bind_phase == 0) { if (!held) { g_bind_phase = 1; g_bind_seen = 0; } return; }
+  g_bind_seen |= held;
+  if (g_bind_seen && !held) {
+    g_saved.pad[g_bind] = g_bind_seen;
+    host::log("media: controller %s set to %s", kPadKeys[g_bind], pad_name(g_bind_seen).c_str());
+    push_pad(); save(); g_bind = -1;
+  }
+}
 bool g_loaded = false;
 // The card shown after a change of song, closed.
 std::string g_toast_key;
@@ -167,7 +202,9 @@ void load_saved() {
     else if (k == "lyrics") g_saved.lyrics = v != 0;
     else if (k == "caption_size") g_saved.caption_size = std::clamp(v, 0, 2);
     else if (k == "caption_top") g_saved.caption_top = v != 0;
+    else for (int a = 0; a < MU_PAD_ACTIONS; ++a) if (k == kPadKeys[a]) g_saved.pad[a] = (uint32_t)v & 0x1F7Fu;
   }
+  push_pad();
   md::set_media_volume(g_saved.volume);
   md::set_duck_mode(g_saved.duck);
   { static const int lines[5] = {720, 360, 480, 720, 0}; md::set_quality(lines[g_saved.quality]); }
@@ -180,6 +217,7 @@ void save() {
   std::ofstream f(ini_path(), std::ios::trunc);
   f << "volume " << g_saved.volume << "\nduck " << g_saved.duck << "\nview " << g_saved.view << "\nsource " << g_saved.source
     << "\ncorner " << g_saved.corner << "\nsize " << g_saved.size << "\ntoast " << (g_saved.toast ? 1 : 0) << "\noverlay " << g_saved.overlay << "\noverlay_corner " << g_saved.overlay_corner << "\nsettings_mini " << (g_saved.settings_mini ? 1 : 0) << "\nanimated " << (g_saved.animated ? 1 : 0) << "\npanel_size2 " << g_saved.panel_size << "\nbackground " << g_saved.background << "\nquality " << g_saved.quality << "\ncaptions " << (g_saved.captions ? 1 : 0) << "\nlyrics " << (g_saved.lyrics ? 1 : 0) << "\ncaption_size " << g_saved.caption_size << "\ncaption_top " << g_saved.caption_top << "\n";
+  for (int a = 0; a < MU_PAD_ACTIONS; ++a) f << kPadKeys[a] << " " << g_saved.pad[a] << "\n";
   // Last: an older SHFFL reads the numbers above and stops here.
   const std::string library = stream_ctl::folder();
   if (!library.empty()) f << "library " << library << "\n";
@@ -888,7 +926,7 @@ void draw_panel(float x0, float y0, float x1, float y1) {
         // buttons better"): the column is the widest label's width past the labels' edge.
         const float label_x = ImGui::GetCursorPosX(), gap_x = ImGui::GetStyle().ItemSpacing.x;
         float row_label_w = 0;
-        for (const char* l : {"On screen", "Size", "Background", "Motion", "Lyrics", "Video", "Quality", "Captions"}) row_label_w = (std::max)(row_label_w, ImGui::CalcTextSize(l).x);
+        for (const char* l : {"On screen", "Size", "Background", "Motion", "Lyrics", "Video", "Quality", "Captions", "Play / pause", "Volume down"}) row_label_w = (std::max)(row_label_w, ImGui::CalcTextSize(l).x);
         const float button_x = label_x + row_label_w + 10 * u;
         auto row_label = [&](const char* l) {
           ImGui::AlignTextToFramePadding();
@@ -966,6 +1004,28 @@ void draw_panel(float x0, float y0, float x1, float y1) {
             ImGui::SameLine();
             if (radio("Top##ccp", g_saved.caption_top == 1)) { g_saved.caption_top = 1; save(); }
           }
+        }
+        // The controller in a match: each action's button or combo, picked by holding it (owner 11-29).
+        bind_poll();
+        ImGui::Dummy(ImVec2(0, 2 * u));
+        ImGui::TextColored(kGold, "CONTROLLER IN A MATCH");
+        if (!host::pad_api()) ImGui::TextColored(kSoft, "Needs Melee Unlocked 1.0.47 or later.");
+        else {
+          static const char* names[MU_PAD_ACTIONS] = {"Previous", "Next", "Play / pause", "Volume up", "Volume down"};
+          for (int k = 0; k < MU_PAD_ACTIONS; ++k) {
+            row_label(names[k]);
+            ImGui::SameLine();
+            const std::string label = (g_bind == k ? std::string(g_bind_phase ? "Hold your buttons, then let go" : "Let go of every button") : pad_name(g_saved.pad[k])) + "##pad" + std::to_string(k);
+            if (radio(label.c_str(), g_bind == k)) { g_bind = k; g_bind_phase = 0; g_bind_until = ImGui::GetTime() + 6.0; }
+            const bool is_default = k <= MU_PAD_NEXT ? g_saved.pad[k] == (k ? 0x0002u : 0x0001u) : g_saved.pad[k] == 0;
+            if (!is_default && g_bind != k) {
+              ImGui::SameLine();
+              if (ImGui::Button((std::string(k <= MU_PAD_NEXT ? "Default" : "None") + "##padclr" + std::to_string(k)).c_str())) {
+                g_saved.pad[k] = k <= MU_PAD_NEXT ? (k ? 0x0002u : 0x0001u) : 0u; push_pad(); save();
+              }
+            }
+          }
+          ImGui::TextColored(kSoft, "Start or Z held turns these off unless they are part of the combo.");
         }
         if (n.source == md::Source::Other && !n.title.empty()) {
           // Playing in a browser: the game cannot show that window's picture. It finds the video and plays it here.

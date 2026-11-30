@@ -44,6 +44,10 @@ void* window_native() { return H ? H->game_window() : nullptr; }
 uint32_t retrace_count() { return H ? H->retrace_count() : 0; }
 int audio_volume() { return H ? H->game_volume() : 100; }
 void audio_set_volume(int volume) { if (H) H->set_game_volume(volume); }
+// The controller (games from 1.0.47; an older game has no such entries and these do nothing).
+bool pad_api() { return H && H->size >= offsetof(MuPluginHost, set_pad_action) + sizeof(H->set_pad_action) && H->pad_buttons && H->set_pad_action; }
+uint32_t pad_buttons(int port) { return pad_api() ? H->pad_buttons(port) : 0u; }
+void set_pad_action(int action, uint32_t buttons) { if (pad_api()) H->set_pad_action(action, buttons); }
 namespace test_env {
 // Before the game has called in (the DLL's own statics): the process environment, as the game reads it at start.
 const char* getenv(const char* name) { return H ? H->test_getenv(name) : std::getenv(name); }
@@ -98,6 +102,9 @@ void stream_link_poll() {
 }
 
 void p_tick() {
+  // The saved controller buttons reach the game at the start, before the panel is first opened.
+  static const bool pad_pushed = (media_panel::settings_mini(), true);
+  (void)pad_pushed;
   md::tick();
   stream_link_poll();
   stream_ctl::tick();

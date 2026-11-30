@@ -16,6 +16,7 @@
 
 #define MU_PLUGIN_API 1
 #define MU_MEDIA_KEY_PAD 0x10000u   // media_key: the press came from a controller, not a key
+enum { MU_PAD_PREVIOUS = 0, MU_PAD_NEXT = 1, MU_PAD_PLAY_PAUSE = 2, MU_PAD_VOLUME_UP = 3, MU_PAD_VOLUME_DOWN = 4, MU_PAD_ACTIONS = 5 };
 
 #ifdef __cplusplus
 extern "C" {
@@ -52,6 +53,13 @@ typedef struct MuPluginHost {
   int (*ui_button)(const char* label);
   int (*ui_slider)(const char* label, int* value, int lo, int hi, const char* format);
   int (*ui_toggle)(const char* label, int* value);
+  // ---- the controller (games from 1.0.47: check size before using these) ----
+  uint32_t (*pad_buttons)(int port);                       // GameCube buttons held on port 0..3 now (PAD bits), 0 for none
+  // The buttons for a media action in a match: one button or a combo (PAD bits, all held, the last one pressed now).
+  // Actions: MU_PAD_PREVIOUS, MU_PAD_NEXT (default D-pad Left, D-pad Right; 0 brings the default back),
+  // MU_PAD_PLAY_PAUSE, MU_PAD_VOLUME_UP, MU_PAD_VOLUME_DOWN (none by default; 0 is none). The press reaches
+  // media_key as VK_MEDIA_PREV_TRACK, VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE, VK_VOLUME_UP, VK_VOLUME_DOWN | MU_MEDIA_KEY_PAD.
+  void (*set_pad_action)(int action, uint32_t buttons);
 } MuPluginHost;
 
 typedef struct MuPlugin {
@@ -104,6 +112,9 @@ struct Widgets {
   void* (*context)() = nullptr;
 };
 void set_widgets(const Widgets& w);
+// The controller for the plugin: the buttons each port holds (set by the window), and the track buttons it picked.
+void set_pad_source(uint32_t (*buttons)(int port));
+uint32_t pad_action(int action);   // MU_PAD_*: its PAD bits, 0 for none
 // A message for the plugin from the room (any thread): nothing without a plugin.
 void room_message(int kind, uint8_t from, const uint8_t* data, size_t size);
 // Once a frame from the game thread: the plugin's tick (nothing without a plugin).
