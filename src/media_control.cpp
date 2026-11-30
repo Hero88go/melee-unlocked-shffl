@@ -414,6 +414,8 @@ void on_report(const std::string& s) {
       if (bits >= 8) { bits -= 8; out.push_back((uint8_t)(acc >> bits)); }
     }
     if (!out.empty()) { g_win_cover = std::move(out); g_win_cover_url = jv(j, "url", ""); ++g_win_cover_id; }
+  } else if (t == "diag") {
+    host::log("media: window: %s", jv(j, "line", "").substr(0, 300).c_str());
   } else if (t == "fatal") {
     g_window_failed = true;
     host::log("media: the media window reports %s", jv(j, "error", "").c_str());

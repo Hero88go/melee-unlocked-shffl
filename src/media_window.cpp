@@ -28,6 +28,7 @@
 #include <map>
 #include <mutex>
 #include <set>
+#include <cstring>
 #include <string>
 #include <thread>
 #include <vector>
@@ -321,6 +322,16 @@ std::string narrow(const wchar_t* w) {
   if (n > 1) WideCharToMultiByte(CP_UTF8, 0, w, -1, s.data(), n, nullptr, nullptr);
   return s;
 }
+void report(const json& j);
+// The lines that say which player played and whether a picture was drawn also go to the game's own log (a "dark
+// rectangle, the sound plays" report, 11-29, came with the game's log only, and it named neither).
+bool to_game_log(const char* s) {
+  static int pictures = 0;
+  if (std::strncmp(s, "native: ", 8) == 0 && std::strstr(s, " pictures drawn")) return ++pictures <= 2 || std::strncmp(s, "native: 0 ", 10) == 0;
+  for (const char* p : {"native: ", "browser: ", "WebView2", "player error", "player page ready", "view: ", "test: browser picture"})
+    if (std::strncmp(s, p, std::strlen(p)) == 0) return true;
+  return false;
+}
 void log(const char* fmt, ...) {
   static FILE* f = nullptr;
   if (!f) {
@@ -333,6 +344,7 @@ void log(const char* fmt, ...) {
   va_list ap; va_start(ap, fmt); vsnprintf(buf, sizeof buf, fmt, ap); va_end(ap);
   std::fprintf(f, "%llu %s\n", (unsigned long long)now_ms(), buf);
   std::fflush(f);
+  if (g_win && GetWindowThreadProcessId(g_win, nullptr) == GetCurrentThreadId() && to_game_log(buf)) report({{"t", "diag"}, {"line", std::string(buf)}});
 }
 
 // To the game. A blocked or gone game never holds this window up: a quarter of a second at most.

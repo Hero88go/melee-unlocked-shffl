@@ -65,6 +65,7 @@ std::string run_cmd(const std::wstring& cmdline, DWORD timeout_ms);
 // installed (py -3 -m yt_dlp), else nothing.
 std::wstring ytdlp_command() {
   static std::wstring cmd = [] {
+    if (host::test_env::getenv("MELEE_TEST_MEDIA_NO_YTDLP")) return std::wstring();   // tests: the browser player, as with no yt-dlp
     const std::wstring exe = ytdlp_path();
     if (!exe.empty()) return L"\"" + exe + L"\"";
     wchar_t py[MAX_PATH] = {};
