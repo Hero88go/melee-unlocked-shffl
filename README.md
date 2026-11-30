@@ -52,7 +52,8 @@ Windows, Visual Studio 2022 (x64), CMake 3.20 or later, Python 3:
 
     python build.py
 
-It builds `build/Release/mu_media.dll`, `MeleeUnlockedMedia.exe` and the Together unit test (and runs it), then
+It builds `build/Release/mu_media.dll`, `MeleeUnlockedMedia.exe`, `MeleeUnlockedStream.exe` (Library streaming) and
+the Together and stream wire unit tests (and runs them), then
 writes `dist/SHFFL.zip` and prints its SHA-256 (the value the launcher's catalog pins). The binaries carry no
 time stamps (`/Brepro`) and the zip has fixed dates, so a rebuild of the same sources aims at the same SHA-256.
 

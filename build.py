@@ -15,7 +15,7 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-FILES = ("mu_media.dll", "MeleeUnlockedMedia.exe")
+FILES = ("mu_media.dll", "MeleeUnlockedMedia.exe", "MeleeUnlockedStream.exe")
 NORMAL = 0x08000000   # no console window; normal priority
 
 
@@ -26,7 +26,7 @@ def run(cmd):
         sys.exit(r.returncode)
 
 
-def build(cmake, out, extra=(), targets=("mu_media", "MeleeUnlockedMedia", "port_media_sync_test")):
+def build(cmake, out, extra=(), targets=("mu_media", "MeleeUnlockedMedia", "MeleeUnlockedStream", "port_media_sync_test", "port_stream_wire_test")):
     run([cmake, "-S", ROOT, "-B", out, "-G", "Visual Studio 17 2022", "-A", "x64", *extra])
     run([cmake, "--build", out, "--config", "Release", "--target", *targets, "--", "-m:2", "-nologo", "-v:m"])
     return out / "Release"
@@ -52,6 +52,7 @@ def main():
     a = ap.parse_args()
     rel = build(a.cmake, a.out)
     run([rel / "port_media_sync_test.exe"])
+    run([rel / "port_stream_wire_test.exe"])
     zip_path = ROOT / "dist" / "SHFFL.zip"
     sha = pack(rel, zip_path)
     print(f"{zip_path.name}: {zip_path.stat().st_size} bytes, SHA-256 {sha}")
@@ -62,6 +63,7 @@ def main():
             d.mkdir(parents=True, exist_ok=True)
             shutil.copy2(r / "mu_media.dll", d / "mu_media.dll")
             shutil.copy2(rel / "MeleeUnlockedMedia.exe", d / "MeleeUnlockedMedia.exe")
+            shutil.copy2(rel / "MeleeUnlockedStream.exe", d / "MeleeUnlockedStream.exe")
             print(f"refusal test plugin ({name}): {d}")
 
 

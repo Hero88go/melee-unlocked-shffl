@@ -4,6 +4,7 @@
 
 #include "../host/audio.h"
 #include "media_control.h"
+#include "stream_control.h"
 #ifdef MELEE_NO_SLIPPI
 #include "../host/netplay_state.h"   // the same jukebox names, answered from the neutral netplay state
 #else
@@ -29,6 +30,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -57,7 +59,7 @@ const ImU32 kYouTube = IM_COL32(255, 48, 64, 255);
 
 std::atomic<bool> g_open{false};
 bool g_keyboard = false;
-int g_page = 0;                     // NOW, UP NEXT, FIND, TOGETHER
+int g_page = 0;                     // NOW, UP NEXT, FIND, TOGETHER, LIBRARY
 bool g_focus_results = false;       // a search just came back: its first result takes the focus
 std::string g_link_note;            // the on-screen keyboard (a YouTube or Spotify search with the controller)
 std::string g_query, g_query_site = "youtube";
@@ -136,8 +138,17 @@ std::filesystem::path ini_path() {
 void load_saved() {
   g_loaded = true;
   std::ifstream f(ini_path());
-  std::string k; int v;
-  while (f >> k >> v) {
+  std::string line;
+  while (std::getline(f, line)) {
+    std::istringstream ls(line);
+    std::string k; int v = 0;
+    if (!(ls >> k)) continue;
+    if (k == "library") {   // the Library's folder (UTF-8, the rest of the line)
+      std::string rest; std::getline(ls, rest);
+      stream_ctl::set_folder(rest);
+      continue;
+    }
+    if (!(ls >> v)) continue;
     if (k == "volume") g_saved.volume = std::clamp(v, 0, 100);
     else if (k == "duck") g_saved.duck = std::clamp(v, 0, 2);
     else if (k == "view") g_saved.view = std::clamp(v, 0, 2);
@@ -169,6 +180,9 @@ void save() {
   std::ofstream f(ini_path(), std::ios::trunc);
   f << "volume " << g_saved.volume << "\nduck " << g_saved.duck << "\nview " << g_saved.view << "\nsource " << g_saved.source
     << "\ncorner " << g_saved.corner << "\nsize " << g_saved.size << "\ntoast " << (g_saved.toast ? 1 : 0) << "\noverlay " << g_saved.overlay << "\noverlay_corner " << g_saved.overlay_corner << "\nsettings_mini " << (g_saved.settings_mini ? 1 : 0) << "\nanimated " << (g_saved.animated ? 1 : 0) << "\npanel_size2 " << g_saved.panel_size << "\nbackground " << g_saved.background << "\nquality " << g_saved.quality << "\ncaptions " << (g_saved.captions ? 1 : 0) << "\nlyrics " << (g_saved.lyrics ? 1 : 0) << "\ncaption_size " << g_saved.caption_size << "\ncaption_top " << g_saved.caption_top << "\n";
+  // Last: an older SHFFL reads the numbers above and stops here.
+  const std::string library = stream_ctl::folder();
+  if (!library.empty()) f << "library " << library << "\n";
 }
 
 // The small window's place: a corner of the game window, a share of its width, 16:9, a margin from the edges.
@@ -670,6 +684,104 @@ void draw_keyboard(float u, float inner) {
   if (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceUp, false)) g_query.push_back(' ');
 }
 
+// LIBRARY: songs from a folder on this PC (MP3, FLAC, WAV), streamed peer to peer to the people on the link
+// (stream_control.h). A asks to play one; the first offer from someone else asks "Listen?".
+void draw_library(const stream_ctl::View& v, float u, float inner) {
+  ImGui::PushFont(nullptr, font_size(12 * u));
+  ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + inner);
+  bool focus_done = false;
+  auto focus_here = [&] {
+    if (g_focus_first && !focus_done) { ImGui::SetKeyboardFocusHere(); ImGui::SetNavCursorVisible(true); g_focus_first = false; focus_done = true; }
+  };
+  // Someone offers their music.
+  if (v.offer) {
+    ImGui::TextColored(kText, "%s", fit((v.offer_from.empty() ? std::string("Someone") : v.offer_from) + " wants to play music: Listen?", inner).c_str());
+    if (!v.offer_title.empty()) ImGui::TextColored(kSoft, "%s", fit(v.offer_title, inner).c_str());
+    focus_here();
+    if (ImGui::Button("Listen")) stream_ctl::listen(true);
+    ImGui::SameLine();
+    if (ImGui::Button("No")) stream_ctl::listen(false);
+    ImGui::Dummy(ImVec2(0, 2 * u));
+  }
+  // Listening to someone.
+  if (v.listening) {
+    if (v.listen_linked) ImGui::TextColored(kGold, "%s", fit("Listening to " + (v.listen_title.empty() ? std::string("music") : v.listen_title), inner).c_str());
+    else ImGui::TextColored(kSoft, "%s", fit("Connecting to " + (v.listen_from.empty() ? std::string("the other player") : v.listen_from) + "...", inner).c_str());
+    focus_here();
+    if (ImGui::Button("Stop listening")) stream_ctl::stop_listening();
+    ImGui::Dummy(ImVec2(0, 2 * u));
+  }
+  // Streaming my own.
+  if (!v.title.empty() || v.listeners || v.joining) {
+    std::string who = "Streaming to " + std::to_string(v.listeners);
+    if (v.joining) who += " (" + std::to_string(v.joining) + " connecting)";
+    ImGui::TextColored(kGold, "%s", fit(who, inner).c_str());
+    if (!v.title.empty()) ImGui::TextColored(kText, "%s", fit((v.paused ? "Paused: " : "Now: ") + v.title, inner).c_str());
+    focus_here();
+    if (!v.title.empty()) {
+      if (ImGui::Button(v.paused ? "Resume" : "Pause")) stream_ctl::pause_resume();
+      ImGui::SameLine();
+    }
+    if (ImGui::Button("Stop")) stream_ctl::stop();
+    ImGui::Dummy(ImVec2(0, 2 * u));
+  } else if (!v.link_up) {
+    ImGui::TextColored(kSoft, "Songs play here. To play them for friends, get into a game with them first (Direct, Friends or an Arena room).");
+  } else {
+    ImGui::TextColored(kSoft, "Pick a song: everyone in the game is asked to listen.");
+  }
+  if (!v.note.empty()) ImGui::TextColored(kGold, "%s", v.note.c_str());
+
+  // The folder.
+  const std::string folder = stream_ctl::folder();
+  const std::string shown = folder.empty() ? stream_ctl::default_folder() : folder;
+  ImGui::TextColored(kSoft, "%s", fit("Folder: " + (shown.empty() ? std::string("none") : shown), inner).c_str());
+  focus_here();
+  if (ImGui::Button("Choose folder")) stream_ctl::browse();
+  ImGui::SameLine();
+  if (ImGui::Button("Refresh")) stream_ctl::rescan();
+  {
+    static char path[520] = {};
+    static bool editing = false;
+    if (!editing) std::snprintf(path, sizeof path, "%s", shown.c_str());
+    ImGui::SetNextItemWidth(inner);
+    if (ImGui::InputText("##library_folder", path, sizeof path, ImGuiInputTextFlags_EnterReturnsTrue)) stream_ctl::set_folder(path);
+    editing = ImGui::IsItemActive();
+  }
+  // Quality: the file's own frames, as they are (MP3 at its own bitrate, FLAC as is; WAV goes as plain PCM).
+  // TODO(owner 11-29): 256 / 192 / 128 kbps choices for slow connections (the only re-encode), and packing WAV
+  // losslessly as FLAC before it goes out. Raw PCM peer to peer works today, so WAV ships raw for now.
+  ImGui::TextColored(kSoft, "Quality: Original");
+
+  // The songs.
+  static std::vector<std::string> names;
+  static uint64_t version = 0;
+  stream_ctl::songs(&names, &version);
+  if (v.scanning && names.empty()) ImGui::TextColored(kSoft, "Looking for songs...");
+  else if (names.empty()) ImGui::TextColored(kSoft, "No MP3, FLAC or WAV files in this folder.");
+  else {
+    const float row_h = ImGui::GetTextLineHeight() + 4 * u;
+    const float list_h = std::min((float)names.size(), 8.0f) * (row_h + ImGui::GetStyle().ItemSpacing.y) + 4 * u;
+    if (ImGui::BeginChild("##library", ImVec2(inner, list_h), ImGuiChildFlags_NavFlattened)) {
+      ImGuiListClipper clip;
+      clip.Begin((int)names.size(), row_h + ImGui::GetStyle().ItemSpacing.y);
+      while (clip.Step())
+        for (int i = clip.DisplayStart; i < clip.DisplayEnd; ++i) {
+          ImGui::PushID(i);
+          const bool now_item = i == v.current;
+          if (now_item) ImGui::PushStyleColor(ImGuiCol_Text, kGold);
+          if (ImGui::Selectable(fit((now_item ? "> " : "") + names[i], inner - 16 * u).c_str(), now_item, 0, ImVec2(inner - 12 * u, row_h)))
+            stream_ctl::play(i);
+          if (now_item) ImGui::PopStyleColor();
+          ImGui::PopID();
+        }
+    }
+    ImGui::EndChild();
+    ImGui::TextColored(kSoft, "%s", (std::to_string(names.size()) + " songs   A: Play").c_str());
+  }
+  ImGui::PopTextWrapPos();
+  ImGui::PopFont();
+}
+
 void draw_panel(float x0, float y0, float x1, float y1) {
   static const float kScale[3] = {0.56f, 0.66f, 0.78f};
   const float gh = std::max(1.0f, y1 - y0), gw = std::max(1.0f, x1 - x0), u = gh / 480.0f * kScale[std::clamp(g_saved.panel_size, 0, 2)];
@@ -709,18 +821,26 @@ void draw_panel(float x0, float y0, float x1, float y1) {
     } else {
       const md::Queue q = md::queue();
       // Pages: L and R on the controller, or a click. Together only while in a room.
-      const int pages = 4;   // Together always shows: before a connection it says how (owner 11-25: "I don't see a way")
+      const int pages = 5;   // Together always shows: before a connection it says how (owner 11-25: "I don't see a way")
+      const stream_ctl::View lib = stream_ctl::view();
       if (g_page >= pages) g_page = 0;
       if (ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadL2, false)) { g_page = (g_page + pages - 1) % pages; g_focus_first = true; }
       if (ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadR2, false)) { g_page = (g_page + 1) % pages; g_focus_first = true; }
       {
         ImGui::PushFont(nullptr, font_size(12 * u));
-        static const char* names[] = {"NOW", "UP NEXT", "FIND", "TOGETHER"};
+        static const char* names[] = {"NOW", "UP NEXT", "FIND", "TOGETHER", "LIBRARY"};
+        const float row_x = ImGui::GetCursorScreenPos().x;
         for (int i = 0; i < pages; ++i) {
-          if (i) ImGui::SameLine(0, 4 * u);
           std::string label = names[i];
           if (i == 1 && !q.items.empty()) label += " (" + std::to_string(q.items.size()) + ")";
           if (i == 3 && tg.role == 1) label += " !";
+          if (i == 4 && lib.offer) label += " !";
+          // A tab that would run past the panel's edge starts the next row.
+          if (i) {
+            const float w = ImGui::CalcTextSize(label.c_str()).x + ImGui::GetStyle().FramePadding.x * 2;
+            ImGui::SameLine(0, 4 * u);
+            if (ImGui::GetCursorScreenPos().x + w > row_x + inner) ImGui::NewLine();
+          }
           if (radio((label + "##page" + std::to_string(i)).c_str(), g_page == i)) { g_page = i; g_focus_first = true; }
         }
         ImGui::PopFont();
@@ -1021,6 +1141,8 @@ void draw_panel(float x0, float y0, float x1, float y1) {
         }
         if (tg.jam_ready && tg.role != 3) { ImGui::SameLine(); if (ImGui::Button("Share Jam")) md::together_share(); }
         ImGui::PopFont();
+      } else if (g_page == 4) {
+        draw_library(lib, u, inner);
       }
       ImGui::Dummy(ImVec2(0, 2 * u));
       text("L / R: Page   B: Close   F3: SHFFL", 10 * u, kSoft);
@@ -1048,7 +1170,11 @@ void draw_closed(float x0, float y0, float x1, float y1) {
   }
   std::string line1, line2;
   ImU32 mark = kGoldU;
-  if (tg.linked && tg.role == 1) {
+  const stream_ctl::View lib = stream_ctl::view();
+  if (lib.offer) {
+    line1 = (lib.offer_from.empty() ? std::string("Someone") : lib.offer_from) + " wants to play music: Listen?";
+    line2 = lib.offer_title + "   F3: Answer";
+  } else if (tg.linked && tg.role == 1) {
     line1 = (tg.leader_name.empty() ? std::string("Someone") : tg.leader_name) + " is playing";
     line2 = tg.title + "   F3: Join";
   } else if (g_saved.toast && now_s() < g_toast_until && !n.title.empty()) {
@@ -1163,13 +1289,14 @@ void toggle() {
   if (now_open) {
     g_focus_first = true;
     g_keyboard = false;
-    if (md::together().role == 1) g_page = 3;   // a room's invite stands: open on it
+    if (stream_ctl::view().offer) g_page = 4;   // a music offer stands: open on it
+    else if (md::together().role == 1) g_page = 3;   // a room's invite stands: open on it
   }
 }
 void open_at(int page) {
   if (!g_loaded) load_saved();
   g_open.store(true);
-  g_page = std::clamp(page, 0, 3);
+  g_page = std::clamp(page, 0, 4);
   g_focus_first = true;
   g_keyboard = false;
 }
@@ -1278,6 +1405,7 @@ void draw(float x0, float y0, float x1, float y1) {
     if (g_saved.view) md::set_view((md::View)g_saved.view);
   }
   place_windows();
+  if (stream_ctl::take_folder_changed()) save();   // the Library's folder is kept with the rest
   // Pictures in hidden test runs (MELEE_TEST_MEDIA_PANEL=<frame>[,keyboard]): the panel opens at that retrace.
   {
     static int test_frame = -2;

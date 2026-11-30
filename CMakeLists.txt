@@ -1,6 +1,6 @@
 # SHFFL for Melee Unlocked: a plugin (MU_PLUGIN_API 1) the game loads from Mods/Plugins/SHFFL.
-# Builds mu_media.dll (the panel, the media thread, Together), MeleeUnlockedMedia.exe (the media window) and the
-# Together unit test. Windows, Visual Studio 2022, x64.
+# Builds mu_media.dll (the panel, the media thread, Together), MeleeUnlockedMedia.exe (the media window),
+# MeleeUnlockedStream.exe (Library streaming, peer to peer) and the Together and stream wire unit tests. Windows, Visual Studio 2022, x64.
 # SPDX-License-Identifier: GPL-2.0-or-later
 cmake_minimum_required(VERSION 3.20)
 project(melee_unlocked_music_video LANGUAGES C CXX)
@@ -31,7 +31,7 @@ set(SRC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 # context with the game's allocator).
 add_library(mu_media SHARED
   "${SRC}/plugin_main.cpp" "${SRC}/media_control.cpp" "${SRC}/media_panel.cpp" "${SRC}/media_lyrics.cpp"
-  "${SRC}/media_system.cpp" "${SRC}/media_sync.cpp"
+  "${SRC}/media_system.cpp" "${SRC}/media_sync.cpp" "${SRC}/stream_control.cpp" "${SRC}/stream_wire.cpp"
   "${TP}/imgui/imgui.cpp" "${TP}/imgui/imgui_draw.cpp" "${TP}/imgui/imgui_tables.cpp" "${TP}/imgui/imgui_widgets.cpp")
 target_include_directories(mu_media PRIVATE "${SRC}" "${SDK}/host" "${SDK}/gx" "${TP}/imgui" "${TP}")
 target_compile_features(mu_media PRIVATE cxx_std_17)
@@ -55,6 +55,15 @@ target_compile_options(MeleeUnlockedMedia PRIVATE /EHsc /utf-8)
 target_link_libraries(MeleeUnlockedMedia PRIVATE "${TP}/webview2/x64/WebView2LoaderStatic.lib"
   ole32 shlwapi version advapi32 user32 mfplat mfuuid urlmon d3d11 dxgi)
 
+# The Library stream: the one process that touches streamed audio (the game process only carries the 190-byte
+# rendezvous). Started hidden by the plugin with pipes for its stdin and stdout; no console, no window.
+add_executable(MeleeUnlockedStream WIN32 "${SRC}/stream_exe.cpp" "${SRC}/stream_wire.cpp")
+target_include_directories(MeleeUnlockedStream PRIVATE "${SRC}" "${TP}")
+target_compile_features(MeleeUnlockedStream PRIVATE cxx_std_17)
+target_compile_definitions(MeleeUnlockedStream PRIVATE NOMINMAX _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+target_compile_options(MeleeUnlockedStream PRIVATE /EHsc /utf-8)
+target_link_libraries(MeleeUnlockedStream PRIVATE ws2_32 winmm)
+
 # Together's state machine, by itself.
 enable_testing()
 add_executable(port_media_sync_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/media_sync_test.cpp" "${SRC}/media_sync.cpp")
@@ -62,3 +71,10 @@ target_include_directories(port_media_sync_test PRIVATE "${SRC}")
 target_compile_features(port_media_sync_test PRIVATE cxx_std_17)
 target_compile_options(port_media_sync_test PRIVATE /EHsc)
 add_test(NAME port_media_sync COMMAND port_media_sync_test)
+
+# The stream's wire formats and checks, by themselves.
+add_executable(port_stream_wire_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/stream_wire_test.cpp" "${SRC}/stream_wire.cpp")
+target_include_directories(port_stream_wire_test PRIVATE "${SRC}")
+target_compile_features(port_stream_wire_test PRIVATE cxx_std_17)
+target_compile_options(port_stream_wire_test PRIVATE /EHsc)
+add_test(NAME port_stream_wire COMMAND port_stream_wire_test)

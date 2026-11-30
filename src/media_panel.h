@@ -18,7 +18,7 @@ void back();   // B or Esc: the keyboard first, then the panel
 void draw(float x0, float y0, float x1, float y1);
 // A game setting changed here (Volume): pc_settings saves it with the rest.
 bool take_settings_changed();
-// From the Esc menu and Settings > Audio: open on a page (0 NOW, 1 UP NEXT, 2 FIND, 3 TOGETHER).
+// From the Esc menu and Settings > Audio: open on a page (0 NOW, 1 UP NEXT, 2 FIND, 3 TOGETHER, 4 LIBRARY).
 void open_at(int page);
 // The mini player shown beside Settings (owner 11-24): what plays, Prev / Play / Next, seek, volume, Open.
 void draw_mini(float x0, float y0, float x1, float y1);

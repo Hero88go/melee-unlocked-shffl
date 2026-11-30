@@ -5,6 +5,7 @@
 #include "media_system.h"
 #include "media_lyrics.h"
 #include "test_env.h"
+#include "mu_plugin.h"   // MU_MEDIA_KEY_PAD
 
 #include <nlohmann/json.hpp>
 #include "media_json.h"
@@ -1355,8 +1356,13 @@ void tick() {
 
 void media_key(unsigned vk) {
 #ifdef _WIN32
+  // A real key reached Windows too, which drives the other players itself. A controller's D-pad never did, so for that
+  // one the plugin acts whatever is playing (Spotify, a browser, its own window).
+  const bool pad = (vk & MU_MEDIA_KEY_PAD) != 0;
+  vk &= 0xFFFFu;
   Source s; { std::lock_guard<std::mutex> lk(g_mu); s = resolve_locked(); }
-  if (!g_run.load() || s != Source::Window) return;   // Windows' media controls handle the rest themselves
+  if (!g_run.load() || (!pad && s != Source::Window)) return;
+  if (pad) host::log("media: controller %s", vk == VK_MEDIA_NEXT_TRACK ? "next" : vk == VK_MEDIA_PREV_TRACK ? "previous" : "key");
   if (vk == VK_MEDIA_PLAY_PAUSE) play_pause();
   else if (vk == VK_MEDIA_NEXT_TRACK) next();
   else if (vk == VK_MEDIA_PREV_TRACK) previous();

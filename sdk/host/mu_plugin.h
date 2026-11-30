@@ -15,6 +15,7 @@
 #include <stdint.h>
 
 #define MU_PLUGIN_API 1
+#define MU_MEDIA_KEY_PAD 0x10000u   // media_key: the press came from a controller, not a key
 
 #ifdef __cplusplus
 extern "C" {
@@ -73,6 +74,7 @@ typedef struct MuPlugin {
   int (*take_settings_changed)(void);                      // a game setting (Volume) changed in the panel
   void (*settings_section)(void);                          // Settings > Audio, under Volume
   void (*media_key)(unsigned vk);                          // a media key pressed in the game window
+  // vk | MU_MEDIA_KEY_PAD: D-pad Left / Right in a match (Windows never saw it, so the plugin acts for every player)
   // A message from the room (any thread). kind as above, from: the sender's id there.
   void (*room_message)(int kind, uint8_t from, const uint8_t* data, size_t size);
   void (*shutdown)(void);

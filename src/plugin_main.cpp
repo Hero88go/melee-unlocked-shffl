@@ -7,10 +7,12 @@
 #include "media_control.h"
 #include "media_panel.h"
 #include "media_lyrics.h"
+#include "stream_control.h"
 #include "test_env.h"
 
 #include <imgui.h>
 
+#include <algorithm>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -76,9 +78,36 @@ void poll_arena() { link_poll(2); }
 void poll_direct() { link_poll(1); }
 const bool g_pollers = (md::add_link_poller(&poll_arena), md::add_link_poller(&poll_direct), true);
 
+// The Library stream's link: the arena room's, else the Direct connection's (the same order as Together's).
+// It carries only the stream's rendezvous ('MUS'); the audio goes peer to peer between the stream helpers.
+void stream_link_poll() {
+  stream_ctl::LinkInfo info;
+  for (int kind : {2, 1}) {
+    uint8_t self = 0xFE;
+    if (!H->link_up(kind, &self)) continue;
+    info.kind = kind;
+    info.self = self;
+    info.send = [kind](const uint8_t* data, size_t size) { if (data && size) H->link_send(kind, data, size); };
+    info.name = [kind](uint8_t id) -> std::string {
+      char buf[128];
+      return H->link_name(kind, id, buf, sizeof buf) ? std::string(buf) : std::string();
+    };
+    break;
+  }
+  stream_ctl::set_link(info);
+}
+
 void p_tick() {
   md::tick();
-  H->set_music_duck(md::music_gain());   // the jukebox scales the game's music by it (as host::media::music_gain())
+  stream_link_poll();
+  stream_ctl::tick();
+  // The jukebox scales the game's music by it (as host::media::music_gain()); a Library stream ducks it the same way.
+  float gain = md::music_gain();
+  if (stream_ctl::audible()) {
+    const int duck = md::duck_mode();
+    gain = std::min(gain, duck == 1 ? 0.0f : duck == 2 ? 0.33f : 1.0f);
+  }
+  H->set_music_duck(gain);
 }
 int p_panel_open() { return media_panel::open() ? 1 : 0; }
 void p_panel_toggle() { media_panel::toggle(); }
@@ -101,6 +130,8 @@ void p_settings_section() {
   if (H->ui_button("Open SHFFL (F3)")) media_panel::open_at(0);
   ImGui::SameLine();
   if (H->ui_button("Search or paste a playlist")) media_panel::open_at(2);
+  ImGui::SameLine();
+  if (H->ui_button("Library (your songs)")) media_panel::open_at(4);
   int media_volume = md::media_volume();
   if (H->ui_slider("Spotify / YouTube volume", &media_volume, 0, 100, "%d%%")) md::set_media_volume(media_volume);
   static const char* kDuck[] = {"Unchanged", "Muted (sound effects stay)", "Lowered"};
@@ -117,8 +148,12 @@ void p_settings_section() {
   ImGui::TextDisabled("Controller: Start + D-pad Right + Z opens it. YouTube needs no account; Spotify plays full songs once connected.");
 }
 void p_media_key(unsigned vk) { md::media_key(vk); }
-void p_room_message(int kind, uint8_t from, const uint8_t* data, size_t size) { md::receive(kind, from, data, size); }
-void p_shutdown() { md::shutdown(); }
+// 'MUS' is the Library stream's rendezvous; everything else (Together's 'MUM') goes where it always did.
+void p_room_message(int kind, uint8_t from, const uint8_t* data, size_t size) {
+  if (stream_ctl::is_stream_message(data, size)) { stream_ctl::receive(kind, from, data, size); return; }
+  md::receive(kind, from, data, size);
+}
+void p_shutdown() { stream_ctl::shutdown(); md::shutdown(); }
 }  // namespace
 
 extern "C" {
