@@ -226,6 +226,27 @@ bool radio(const char* label, bool on) {
   if (on) ImGui::PopStyleColor();
   return pressed;
 }
+// A radio whose label looks as sharp as it says (owner 11-29: the quality buttons "degrade": 1080p crisp, 720p a
+// little blurry, the rest blurrier). blur 0 is plain text; each step spreads faint copies of the label further.
+bool radio_blur(const char* label, bool on, float blur) {
+  if (blur <= 0) return radio(label, on);
+  ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0, 0, 0, 0));   // the button's own label is drawn blurred below
+  const bool pressed = radio(label, on);
+  ImGui::PopStyleColor();
+  const char* end = std::strstr(label, "##"); if (!end) end = label + std::strlen(label);
+  const ImVec2 lo = ImGui::GetItemRectMin(), hi = ImGui::GetItemRectMax(), ts = ImGui::CalcTextSize(label, end);
+  const ImVec2 at((lo.x + hi.x - ts.x) * 0.5f, (lo.y + hi.y - ts.y) * 0.5f);
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  const ImVec4 tc = ImGui::GetStyleColorVec4(ImGuiCol_Text);
+  const int rings = 2; const float a = 0.045f;   // faint copies: soft, not bold
+  for (int r = rings; r >= 1; --r)
+    for (int k = 0; k < 8; ++k) {
+      const float t = k * 0.785398f, d = blur * r / rings;
+      dl->AddText(ImVec2(at.x + std::cos(t) * d, at.y + std::sin(t) * d), ImGui::GetColorU32(ImVec4(tc.x, tc.y, tc.z, a)), label, end);
+    }
+  dl->AddText(at, ImGui::GetColorU32(ImVec4(tc.x, tc.y, tc.z, 1.0f - (std::min)(0.6f, blur * 0.26f))), label, end);
+  return pressed;
+}
 
 // ---- the cover as a picture the overlay can draw (256 x 256, the middle square of the art) ----
 struct Cover {
@@ -863,30 +884,42 @@ void draw_panel(float x0, float y0, float x1, float y1) {
         // The picture (the media window: YouTube and Spotify podcasts).
         ImGui::PushFont(nullptr, font_size(12 * u));
         // On screen while playing: the animated cover, small or big (music's picture in picture).
+        // Every row's buttons start in one column, each label centred on its buttons (owner 11-29: "align the
+        // buttons better"): the column is the widest label's width past the labels' edge.
+        const float label_x = ImGui::GetCursorPosX(), gap_x = ImGui::GetStyle().ItemSpacing.x;
+        float row_label_w = 0;
+        for (const char* l : {"On screen", "Size", "Background", "Motion", "Lyrics", "Video", "Quality", "Captions"}) row_label_w = (std::max)(row_label_w, ImGui::CalcTextSize(l).x);
+        const float button_x = label_x + row_label_w + 10 * u;
+        auto row_label = [&](const char* l) {
+          ImGui::AlignTextToFramePadding();
+          ImGui::TextColored(kSoft, "%s", l);
+          ImGui::SameLine(button_x - gap_x);   // the buttons' own SameLine() then starts them at button_x
+          ImGui::Dummy(ImVec2(0, 0));
+        };
         static const char* overlays[] = {"Off", "Mini", "Big art"};
-        ImGui::TextColored(kSoft, "On screen");
+        row_label("On screen");
         for (int i = 0; i < 3; ++i) {
           ImGui::SameLine();
           if (radio((std::string(overlays[i]) + "##ov").c_str(), g_saved.overlay == i)) { g_saved.overlay = i; save(); }
         }
-        ImGui::TextColored(kSoft, "Size");
+        row_label("Size");
         static const char* sizes[] = {"Small", "Medium", "Large"};
         for (int i = 0; i < 3; ++i) {
           ImGui::SameLine();
           if (radio((std::string(sizes[i]) + "##size").c_str(), g_saved.panel_size == i)) { g_saved.panel_size = i; save(); }
         }
-        ImGui::TextColored(kSoft, "Background");
+        row_label("Background");
         static const char* backs[] = {"Off", "Art", "Fluid"};
         for (int i = 0; i < 3; ++i) {
           ImGui::SameLine();
           if (radio((std::string(backs[i]) + "##bg").c_str(), g_saved.background == i)) { g_saved.background = i; save(); }
         }
-        ImGui::TextColored(kSoft, "Motion");
+        row_label("Motion");
         ImGui::SameLine();
         if (radio("Static##art", !g_saved.animated)) { g_saved.animated = false; save(); }
         ImGui::SameLine();
         if (radio("Animated##art", g_saved.animated)) { g_saved.animated = true; save(); }
-        ImGui::TextColored(kSoft, "Lyrics");
+        row_label("Lyrics");
         ImGui::SameLine();
         if (radio("Off##ly", !g_saved.lyrics)) { g_saved.lyrics = false; host::media::lyrics::set_enabled(false); save(); }
         ImGui::SameLine();
@@ -900,7 +933,7 @@ void draw_panel(float x0, float y0, float x1, float y1) {
         // Videos (YouTube, Spotify video podcasts) in their own small window, or as sound only.
         if (n.source == md::Source::Window && (n.service == "youtube" || n.kind == "episode")) {
           static const char* views[] = {"Sound only", "Small video", "Big video"};
-          ImGui::TextColored(kSoft, "Video");
+          row_label("Video");
           for (int i = 0; i < 3; ++i) {
             ImGui::SameLine();
             if (radio(views[i], (int)n.view == i)) { md::set_view((md::View)i); g_saved.view = i; save(); }
@@ -908,15 +941,16 @@ void draw_panel(float x0, float y0, float x1, float y1) {
           // Quality: the window's size decides up to the cap (YouTube picks by the player's size).
           static const char* qualities[] = {"Auto", "360p", "480p", "720p", "1080p"};
           static const int lines[5] = {720, 360, 480, 720, 0};
-          ImGui::TextColored(kSoft, "Quality");
+          static const float blurs[5] = {0, 2.2f, 1.5f, 0.75f, 0};   // Auto and 1080p crisp, 720p a little soft, lower blurrier
+          row_label("Quality");
           for (int i = 0; i < 5; ++i) {
             ImGui::SameLine();
-            if (radio((std::string(qualities[i]) + "##q").c_str(), g_saved.quality == i)) { g_saved.quality = i; md::set_quality(lines[i]); save(); }
+            if (radio_blur((std::string(qualities[i]) + "##q").c_str(), g_saved.quality == i, blurs[i] * u)) { g_saved.quality = i; md::set_quality(lines[i]); save(); }
           }
           if (ImGui::IsItemHovered() || g_saved.quality == 0)
             ImGui::TextColored(kSoft, "%s", g_saved.quality == 0 ? "Auto: up to 720p, as the window needs." : "");
           // Captions: YouTube's, drawn by the game at the foot of the screen.
-          ImGui::TextColored(kSoft, "Captions");
+          row_label("Captions");
           ImGui::SameLine();
           if (radio("Off##cc", !md::captions())) { g_saved.captions = false; md::set_captions(false); save(); }
           ImGui::SameLine();
@@ -946,7 +980,7 @@ void draw_panel(float x0, float y0, float x1, float y1) {
         ImGui::Dummy(ImVec2(0, 2 * u));
         text("MIXER", 12 * u, kGold);
         ImGui::PushFont(nullptr, font_size(12 * u));
-        const float label_w = 92 * u;
+        const float label_w = button_x;   // the sliders start in the rows' button column too
         auto slider = [&](const char* label, const char* id, int* v) {
           ImGui::TextColored(kSoft, "%s", label);
           ImGui::SameLine(label_w);
