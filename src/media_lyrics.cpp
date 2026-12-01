@@ -161,6 +161,9 @@ Line at(const std::string& title, const std::string& artist, const std::string& 
   auto it = std::upper_bound(g_lines.begin(), g_lines.end(), t, [](uint32_t v, const auto& l) { return v < l.first; });
   if (it == g_lines.begin()) { out.next = g_lines.front().second; return out; }
   out.now = std::prev(it)->second;
+  out.start_ms = std::prev(it)->first;
+  out.end_ms = it != g_lines.end() ? it->first : out.start_ms + 5000;
+  out.at_ms = t;
   if (it != g_lines.end()) out.next = it->second;
   return out;
 }

@@ -35,7 +35,20 @@ GlobalSystemMediaTransportControlsSession pick(bool prefer_spotify, bool* spotif
     if (is_spotify(winrt::to_string(s.SourceAppUserModelId()))) { spotify = s; if (spotify_open) *spotify_open = true; break; }
   }
   if (prefer_spotify && spotify) return spotify;
-  return g_mgr.GetCurrentSession();
+  // Auto (owner 12-01: "on auto it said nothing playing, I had to click Spotify"): Windows' current session is often
+  // a browser tab or another app with nothing playing. The current one when it plays, else any session that plays,
+  // else Spotify when it is open, else the current one.
+  using Status = GlobalSystemMediaTransportControlsSessionPlaybackStatus;
+  auto playing = [](const GlobalSystemMediaTransportControlsSession& s) {
+    if (!s) return false;
+    const auto pb = s.GetPlaybackInfo();
+    return pb && pb.PlaybackStatus() == Status::Playing;
+  };
+  const auto current = g_mgr.GetCurrentSession();
+  if (playing(current)) return current;
+  for (const auto& s : sessions) if (playing(s)) return s;
+  if (spotify) return spotify;
+  return current;
 }
 }  // namespace
 

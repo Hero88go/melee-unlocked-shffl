@@ -30,7 +30,7 @@ set(SRC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 # The plugin: the feature's code with its own copy of Dear ImGui (the game's exact version; it draws in the game's
 # context with the game's allocator).
 add_library(mu_media SHARED
-  "${SRC}/plugin_main.cpp" "${SRC}/media_control.cpp" "${SRC}/media_panel.cpp" "${SRC}/media_lyrics.cpp"
+  "${SRC}/plugin_main.cpp" "${SRC}/media_control.cpp" "${SRC}/media_panel.cpp" "${SRC}/media_lyrics.cpp" "${SRC}/media_art.cpp"
   "${SRC}/media_system.cpp" "${SRC}/media_sync.cpp" "${SRC}/stream_control.cpp" "${SRC}/stream_wire.cpp"
   "${TP}/imgui/imgui.cpp" "${TP}/imgui/imgui_draw.cpp" "${TP}/imgui/imgui_tables.cpp" "${TP}/imgui/imgui_widgets.cpp")
 target_include_directories(mu_media PRIVATE "${SRC}" "${SDK}/host" "${SDK}/gx" "${TP}/imgui" "${TP}")

@@ -804,6 +804,8 @@ Now now() {
     n.shuffle = g_win_shuffle; n.repeat = g_win_repeat; n.can_shuffle = n.can_repeat = true;
   } else if (g_sys.found && (n.source == Source::Other || g_sys.spotify)) {
     n.album = g_sys.album; n.shuffle = g_sys.shuffle; n.repeat = g_sys.repeat; n.can_shuffle = g_sys.can_shuffle; n.can_repeat = g_sys.can_repeat;
+    // Spotify's app says it can, then ignores Windows' shuffle and repeat: only its remote (Spotify connected) does them.
+    if (g_sys.spotify) n.can_shuffle = n.can_repeat = g_api.ok && g_spotify_connected;
   }
   n.cover_id = n.source == Source::Window ? g_win_cover_id * 2 : g_sys_cover_id * 2 + 1;
   if (n.source == Source::Window && g_win.id.empty()) n.cover_id = 0;
@@ -892,7 +894,9 @@ void toggle_shuffle() {
   host::log("media: shuffle %s", on ? "off" : "on");
   if (s == Source::Window) { std::lock_guard<std::mutex> lk(g_mu); g_win_shuffle = !on; return; }
   { std::lock_guard<std::mutex> lk(g_mu); g_sys.shuffle = !on; }   // shown at once
-  sys_op(system::Op::Shuffle, on ? 0 : 1);
+  // Spotify's app takes no shuffle from Windows' media controls (owner 12-01: "shuffle doesn't work"): its remote does.
+  if (s == Source::SpotifyApp && api_usable()) api_op("shuffle", {{"on", !on}});
+  else sys_op(system::Op::Shuffle, on ? 0 : 1);
 }
 void cycle_repeat() {
   ensure_started();
@@ -902,7 +906,9 @@ void cycle_repeat() {
   host::log("media: repeat %s", r == 0 ? "off" : r == 1 ? "the song" : "the list");
   if (s == Source::Window) { std::lock_guard<std::mutex> lk(g_mu); g_win_repeat = r; return; }
   { std::lock_guard<std::mutex> lk(g_mu); g_sys.repeat = r; }
-  sys_op(system::Op::Repeat, (uint32_t)r);
+  // Nor repeat (owner 12-01: "loop button doesn't work"; every press read "off" again): its remote does.
+  if (s == Source::SpotifyApp && api_usable()) api_op("repeat", {{"r", r}});
+  else sys_op(system::Op::Repeat, (uint32_t)r);
 }
 void seek_to(uint32_t ms) {
   ensure_started();

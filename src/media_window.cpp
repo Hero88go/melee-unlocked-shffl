@@ -937,6 +937,8 @@ void handle_command(const std::string& s) {
     else if (op == "next") spotify_api("next", "POST", "/me/player/next", nullptr);
     else if (op == "previous") spotify_api("previous", "POST", "/me/player/previous", nullptr);
     else if (op == "seek") spotify_api("seek", "PUT", "/me/player/seek?position_ms=" + std::to_string(std::max<int64_t>(0, jv(j, "pos", (int64_t)0))), nullptr);
+    else if (op == "shuffle") spotify_api("shuffle", "PUT", std::string("/me/player/shuffle?state=") + (jv(j, "on", false) ? "true" : "false"), nullptr);
+    else if (op == "repeat") { const int r = jv(j, "r", 0); spotify_api("repeat", "PUT", std::string("/me/player/repeat?state=") + (r == 1 ? "track" : r == 2 ? "context" : "off"), nullptr); }
     else if (op == "volume") spotify_api("volume", "PUT", "/me/player/volume?volume_percent=" + std::to_string(std::clamp(jv(j, "v", 100), 0, 100)), nullptr);
     else if (op == "play_item") {
       const std::string kd = jv(j, "kind", ""), id = jv(j, "id", "");

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "media_panel.h"
 #include "media_lyrics.h"
+#include "media_art.h"
 
 #include "../host/audio.h"
 #include "media_control.h"
@@ -82,6 +83,13 @@ struct Saved {
   int caption_size = 1;             // 0 small, 1 medium, 2 large
   int caption_top = 0;              // 0 at the foot, 1 at the top (clear of the damage numbers in a match)
   bool toast = true;
+  // The on-screen card (owner 12-01: "needs to be way more customizable"): its size and opacity in percent, and its place
+  // as a share of the free room across and down (0-1000), -1 at its corner (overlay_corner).
+  int overlay_scale = 100, overlay_alpha = 100, overlay_px = -1, overlay_py = -1;
+  // How lyrics show (owner 12-01: "word by word, as words are spoken, animated, jumping like lyric videos"):
+  // 0 lines (as before), 1 karaoke (each word lights as it is sung), 2 bounce (the word sung jumps and grows),
+  // 3 big (one big line, the words appearing as they are sung).
+  int lyrics_style = 1;
   // The controller in a match (MU_PAD_*): one button or a combo each, PAD bits. Previous and next default to D-pad
   // Left and Right; play / pause and the volume have none until picked (owner 11-29: "rebindable ... any combo").
   uint32_t pad[MU_PAD_ACTIONS] = {0x0001u, 0x0002u, 0u, 0u, 0u};
@@ -202,6 +210,11 @@ void load_saved() {
     else if (k == "lyrics") g_saved.lyrics = v != 0;
     else if (k == "caption_size") g_saved.caption_size = std::clamp(v, 0, 2);
     else if (k == "caption_top") g_saved.caption_top = v != 0;
+    else if (k == "overlay_scale") g_saved.overlay_scale = std::clamp(v, 50, 300);
+    else if (k == "lyrics_style") g_saved.lyrics_style = std::clamp(v, 0, 3);
+    else if (k == "overlay_alpha") g_saved.overlay_alpha = std::clamp(v, 20, 100);
+    else if (k == "overlay_px") g_saved.overlay_px = std::clamp(v, -1, 1000);
+    else if (k == "overlay_py") g_saved.overlay_py = std::clamp(v, -1, 1000);
     else for (int a = 0; a < MU_PAD_ACTIONS; ++a) if (k == kPadKeys[a]) g_saved.pad[a] = (uint32_t)v & 0x1F7Fu;
   }
   push_pad();
@@ -216,7 +229,9 @@ void save() {
   std::filesystem::create_directories(ini_path().parent_path(), ec);
   std::ofstream f(ini_path(), std::ios::trunc);
   f << "volume " << g_saved.volume << "\nduck " << g_saved.duck << "\nview " << g_saved.view << "\nsource " << g_saved.source
-    << "\ncorner " << g_saved.corner << "\nsize " << g_saved.size << "\ntoast " << (g_saved.toast ? 1 : 0) << "\noverlay " << g_saved.overlay << "\noverlay_corner " << g_saved.overlay_corner << "\nsettings_mini " << (g_saved.settings_mini ? 1 : 0) << "\nanimated " << (g_saved.animated ? 1 : 0) << "\npanel_size2 " << g_saved.panel_size << "\nbackground " << g_saved.background << "\nquality " << g_saved.quality << "\ncaptions " << (g_saved.captions ? 1 : 0) << "\nlyrics " << (g_saved.lyrics ? 1 : 0) << "\ncaption_size " << g_saved.caption_size << "\ncaption_top " << g_saved.caption_top << "\n";
+    << "\ncorner " << g_saved.corner << "\nsize " << g_saved.size << "\ntoast " << (g_saved.toast ? 1 : 0) << "\noverlay " << g_saved.overlay << "\noverlay_corner " << g_saved.overlay_corner << "\nsettings_mini " << (g_saved.settings_mini ? 1 : 0) << "\nanimated " << (g_saved.animated ? 1 : 0) << "\npanel_size2 " << g_saved.panel_size << "\nbackground " << g_saved.background << "\nquality " << g_saved.quality << "\ncaptions " << (g_saved.captions ? 1 : 0) << "\nlyrics " << (g_saved.lyrics ? 1 : 0) << "\ncaption_size " << g_saved.caption_size << "\ncaption_top " << g_saved.caption_top
+    << "\noverlay_scale " << g_saved.overlay_scale << "\noverlay_alpha " << g_saved.overlay_alpha
+    << "\nlyrics_style " << g_saved.lyrics_style << "\noverlay_px " << g_saved.overlay_px << "\noverlay_py " << g_saved.overlay_py << "\n";
   for (int a = 0; a < MU_PAD_ACTIONS; ++a) f << kPadKeys[a] << " " << g_saved.pad[a] << "\n";
   // Last: an older SHFFL reads the numbers above and stops here.
   const std::string library = stream_ctl::folder();
@@ -299,8 +314,14 @@ Cover g_cover;
 std::vector<std::unique_ptr<ImTextureData>> g_old_covers;   // freed once the renderer has let go of them
 ImTextureData* cover_texture() {
   uint64_t id = 0;
-  if (md::now().cover_id != g_cover.id) {
-    const std::vector<uint8_t> bytes = md::cover(&id);
+  // The sharp cover (media_art) once found for a song from Spotify or another app; YouTube's own pictures are sharp.
+  const md::Now cn = md::now();
+  uint64_t sharp_id = 0;
+  std::vector<uint8_t> sharp = cn.source != md::Source::Window ? host::media::art::sharp(cn.title, cn.artist, &sharp_id) : std::vector<uint8_t>();
+  const uint64_t want = sharp.empty() ? cn.cover_id : ((1ull << 62) | sharp_id);
+  if (want != g_cover.id) {
+    const std::vector<uint8_t> bytes = sharp.empty() ? md::cover(&id) : std::move(sharp);
+    id = want;
     host::log("media: cover change %llu -> %llu (%zu bytes, old %s)", (unsigned long long)g_cover.id, (unsigned long long)id, bytes.size(), g_cover.tex ? "retired" : "none");
     if (g_cover.tex) { g_cover.tex->SetStatus(ImTextureStatus_WantDestroy); g_old_covers.push_back(std::move(g_cover.tex)); }
     g_cover.id = id;
@@ -610,36 +631,72 @@ void draw_player(const md::Now& n, float inner, float u, bool compact, const std
   place(3, sm); if (icon_button(compact ? "##nextm" : "##next", Glyph::Next, sm, false, u)) md::next();
   const ImU32 roff = n.can_repeat ? IM_COL32(235, 235, 240, 255) : IM_COL32(110, 110, 116, 255);
   place(4, sm); if (icon_button(compact ? "##repm" : "##rep", n.repeat == 1 ? Glyph::RepeatOne : Glyph::Repeat, sm, false, u, n.repeat ? kGoldU : roff)) md::cycle_repeat();
-  ImGui::SetCursorScreenPos(ImVec2(a.x, row + big + (compact ? 2 : 8) * u));
+  // The volume, on every card (owner 12-01: "need volume control here"): the media volume, as the mixer's.
+  {
+    static bool vol_dirty = false;
+    const float vy = row + big + (compact ? 6 : 12) * u, lw = 30 * u;
+    ImGui::PushFont(g_heading, font_size((compact ? 9.5f : 11.0f) * u));
+    dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(a.x, vy - 2 * u), IM_COL32(190, 186, 208, 255), "VOL");
+    ImGui::PopFont();
+    float vol = g_saved.volume / 100.0f;
+    ImGui::SetCursorScreenPos(ImVec2(a.x + lw, vy));
+    if (thin_bar(compact ? "##vol_m" : "##vol", inner - lw - inset, &vol, u, kGoldU, true)) {
+      const int v = std::clamp((int)std::lround(vol * 100.0f), 0, 100);
+      if (v != g_saved.volume) { g_saved.volume = v; md::set_media_volume(v); vol_dirty = true; }
+    }
+    if (vol_dirty && !ImGui::IsItemActive()) { vol_dirty = false; save(); }
+    ImGui::SetCursorScreenPos(ImVec2(a.x, vy + 12 * u + (compact ? 2 : 6) * u));
+  }
   ImGui::Dummy(ImVec2(inner, 0));
 }
 
 // ---- the on-screen player while it plays (owner 11-24: an optional overlay, and a "picture in picture" for
 // music: the animated cover). Drawn on the game, never takes input.
-void draw_overlay(float x0, float y0, float x1, float y1) {
+// editable: the panel is open, so the card takes the mouse and is dragged to its place (overlay_px, overlay_py).
+void draw_overlay(float x0, float y0, float x1, float y1, bool editable = false) {
   if (g_saved.overlay == 0) return;
   const md::Now n = md::now();
   if (n.title.empty() || n.view != md::View::Audio && n.source == md::Source::Window && n.service == "youtube") return;   // a video shows itself
   static double last_playing = -100;
   if (n.playing) last_playing = ImGui::GetTime();
-  const float fade = n.playing ? 1.0f : std::max(0.0f, 1.0f - (float)(ImGui::GetTime() - last_playing - 4.0) / 1.5f);   // gone 4 s after a pause
+  float fade = n.playing ? 1.0f : std::max(0.0f, 1.0f - (float)(ImGui::GetTime() - last_playing - 4.0) / 1.5f);   // gone 4 s after a pause
+  if (editable) fade = 1.0f;   // while it is being placed it stays
   if (fade <= 0.0f) return;
-  const float u = std::max(1.0f, y1 - y0) / 480.0f, m = 10 * u;
+  const float u = std::max(1.0f, y1 - y0) / 480.0f * (g_saved.overlay_scale / 100.0f), m = 10 * std::max(1.0f, y1 - y0) / 480.0f;
+  fade *= g_saved.overlay_alpha / 100.0f;
   ImDrawList* dl = nullptr;
   const bool big = g_saved.overlay == 2;
   const float w = big ? 128 * u : 210 * u, h = big ? 128 * u : 54 * u;
   const bool right = g_saved.overlay_corner == 1 || g_saved.overlay_corner == 3, bottom = g_saved.overlay_corner >= 2;
-  const ImVec2 a(right ? x1 - m - w : x0 + m, bottom ? y1 - m - h : y0 + m);
+  ImVec2 a(right ? x1 - m - w : x0 + m, bottom ? y1 - m - h : y0 + m);
+  if (g_saved.overlay_px >= 0 && g_saved.overlay_py >= 0)   // placed by dragging: a share of the room it can move in
+    a = ImVec2(x0 + (x1 - x0 - w) * g_saved.overlay_px / 1000.0f, y0 + (y1 - y0 - h) * g_saved.overlay_py / 1000.0f);
   // Its own see-through window that takes no input (pictures in ImGui's foreground layer crashed the D3D11 overlay).
   ImGui::SetNextWindowPos(a, ImGuiCond_Always);
   ImGui::SetNextWindowSize(ImVec2(w, h), ImGuiCond_Always);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
   ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
-  const bool shown = ImGui::Begin("##media_onscreen", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoBackground |
-                                  ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoMove);
+  const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings |
+                                 ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoMove |
+                                 (editable ? 0 : ImGuiWindowFlags_NoInputs);
+  const bool shown = ImGui::Begin("##media_onscreen", nullptr, flags);
   ImGui::PopStyleVar(2);
   if (!shown) { ImGui::End(); return; }
   dl = ImGui::GetWindowDrawList();
+  if (editable) {   // drag it anywhere; its place is kept as a share of the room, so a window resize keeps it in view
+    static bool moved = false;
+    ImGui::SetCursorScreenPos(a);
+    ImGui::InvisibleButton("##card_drag", ImVec2(w, h));
+    if (ImGui::IsItemHovered()) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
+    if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.0f)) {
+      const ImVec2 d = ImGui::GetIO().MouseDelta;
+      const float fx = std::clamp((a.x + d.x - x0) / std::max(1.0f, x1 - x0 - w), 0.0f, 1.0f), fy = std::clamp((a.y + d.y - y0) / std::max(1.0f, y1 - y0 - h), 0.0f, 1.0f);
+      g_saved.overlay_px = (int)std::lround(fx * 1000); g_saved.overlay_py = (int)std::lround(fy * 1000);
+      moved = true;
+    }
+    if (moved && !ImGui::IsItemActive()) { moved = false; save(); }
+    dl->AddRect(ImVec2(a.x - 2, a.y - 2), ImVec2(a.x + w + 2, a.y + h + 2), kGoldU, 12 * u, 0, 2.0f);
+  }
   const ImU32 bg = IM_COL32(10, 10, 18, (int)(205 * fade));
   if (!big) dl->AddRectFilled(a, ImVec2(a.x + w, a.y + h), bg, 12 * u);
   const float pad = 7 * u;
@@ -927,7 +984,7 @@ void draw_panel(float x0, float y0, float x1, float y1) {
         // buttons better"): the column is the widest label's width past the labels' edge.
         const float label_x = ImGui::GetCursorPosX(), gap_x = ImGui::GetStyle().ItemSpacing.x;
         float row_label_w = 0;
-        for (const char* l : {"On screen", "Size", "Background", "Motion", "Lyrics", "Video", "Quality", "Captions", "Play / pause", "Volume down"}) row_label_w = (std::max)(row_label_w, ImGui::CalcTextSize(l).x);
+        for (const char* l : {"On screen", "Panel size", "Card size", "Opacity", "Place", "Lyrics style", "Background", "Motion", "Lyrics", "Video", "Quality", "Captions", "Play / pause", "Volume down"}) row_label_w = (std::max)(row_label_w, ImGui::CalcTextSize(l).x);
         const float button_x = label_x + row_label_w + 10 * u;
         auto row_label = [&](const char* l) {
           ImGui::AlignTextToFramePadding();
@@ -941,7 +998,29 @@ void draw_panel(float x0, float y0, float x1, float y1) {
           ImGui::SameLine();
           if (radio((std::string(overlays[i]) + "##ov").c_str(), g_saved.overlay == i)) { g_saved.overlay = i; save(); }
         }
-        row_label("Size");
+        if (g_saved.overlay) {   // the card's own look (owner 12-01): its size, its opacity, its place (or drag it)
+          static bool look_dirty = false;
+          row_label("Card size");
+          ImGui::SameLine();
+          ImGui::SetNextItemWidth(200 * u);
+          if (ImGui::SliderInt("##card_size", &g_saved.overlay_scale, 50, 300, "%d%%")) look_dirty = true;
+          if (look_dirty && !ImGui::IsItemActive()) { look_dirty = false; save(); }
+          row_label("Opacity");
+          ImGui::SameLine();
+          ImGui::SetNextItemWidth(200 * u);
+          if (ImGui::SliderInt("##card_alpha", &g_saved.overlay_alpha, 20, 100, "%d%%")) look_dirty = true;
+          if (look_dirty && !ImGui::IsItemActive()) { look_dirty = false; save(); }
+          row_label("Place");
+          static const char* corners[] = {"Top left", "Top right", "Bottom left", "Bottom right"};
+          for (int i = 0; i < 4; ++i) {
+            ImGui::SameLine();
+            const bool at = g_saved.overlay_px < 0 && g_saved.overlay_corner == i;
+            if (radio((std::string(corners[i]) + "##place").c_str(), at)) { g_saved.overlay_corner = i; g_saved.overlay_px = g_saved.overlay_py = -1; save(); }
+          }
+          ImGui::TextColored(kSoft, g_saved.overlay_px >= 0 ? "Placed by hand. Drag the card (gold outline) to move it, or pick a corner."
+                                                            : "Or drag the card (gold outline) anywhere while this panel is open.");
+        }
+        row_label("Panel size");
         static const char* sizes[] = {"Small", "Medium", "Large"};
         for (int i = 0; i < 3; ++i) {
           ImGui::SameLine();
@@ -963,11 +1042,14 @@ void draw_panel(float x0, float y0, float x1, float y1) {
         if (radio("Off##ly", !g_saved.lyrics)) { g_saved.lyrics = false; host::media::lyrics::set_enabled(false); save(); }
         ImGui::SameLine();
         if (radio("On##ly", g_saved.lyrics)) { g_saved.lyrics = true; host::media::lyrics::set_enabled(true); save(); }
-        if (g_saved.lyrics) { ImGui::SameLine(); ImGui::TextColored(kSoft, "synced, from LRCLIB (size and place as Captions)"); }
-        if (g_saved.overlay) {
-          static const char* corners[] = {"Top left", "Top right", "Bottom left", "Bottom right"};
-          ImGui::SameLine();
-          if (ImGui::Button(corners[g_saved.overlay_corner])) { g_saved.overlay_corner = (g_saved.overlay_corner + 1) % 4; save(); }
+        if (g_saved.lyrics) {
+          row_label("Lyrics style");
+          static const char* styles[] = {"Lines", "Karaoke", "Bounce", "Big"};
+          for (int i = 0; i < 4; ++i) {
+            ImGui::SameLine();
+            if (radio((std::string(styles[i]) + "##lys").c_str(), g_saved.lyrics_style == i)) { g_saved.lyrics_style = i; save(); }
+          }
+          ImGui::TextColored(kSoft, "Synced from LRCLIB; the word-by-word styles time each word within its line.");
         }
         // Videos (YouTube, Spotify video podcasts) in their own small window, or as sound only.
         if (n.source == md::Source::Window && (n.service == "youtube" || n.kind == "episode")) {
@@ -1272,7 +1354,7 @@ void draw_closed(float x0, float y0, float x1, float y1) {
   } else if (tg.linked && tg.role == 1) {
     line1 = (tg.leader_name.empty() ? std::string("Someone") : tg.leader_name) + " is playing";
     line2 = tg.title + "   F3: Join";
-  } else if (g_saved.toast && now_s() < g_toast_until && !n.title.empty()) {
+  } else if (g_saved.toast && g_saved.overlay == 0 && now_s() < g_toast_until && !n.title.empty()) {   // the card says it already (owner 12-01: it showed twice)
     line1 = n.title;
     line2 = n.artist.empty() ? service_name(n) : n.artist;
     mark = n.service == "youtube" ? kYouTube : kSpotify;
@@ -1412,8 +1494,102 @@ bool take_settings_changed() { const bool c = g_settings_changed; g_settings_cha
 // Captions, as subtitles: centred near the foot of the game, each line white on its own dark, rounded band (the
 // look people read most easily), at most 70% of the screen wide, a soft shadow under the words. Sizes from TV
 // subtitle practice: about 4.2% of the picture's height for Medium. They fade in and out quickly.
+// Lyrics word by word (owner 12-01): the line's words timed across it by their length (LRCLIB times lines, not
+// words), each lit, jumped or revealed as it is sung. Returns false when there is nothing to draw this way.
+bool draw_lyrics_words(float x0, float y0, float x1, float y1) {
+  if (!host::media::lyrics::enabled() || g_saved.lyrics_style == 0 || (md::captions() && !md::caption_text().empty())) return false;
+  const md::Now n = md::now();
+  if (!n.playing && !n.position_ms) return false;
+  const auto l = host::media::lyrics::at(n.title, n.artist, n.kind.empty() ? std::string("track") : n.kind, n.duration_ms, n.position_ms);
+  if (l.now.empty() || l.end_ms <= l.start_ms) return false;
+  std::vector<std::string> words;
+  for (size_t q = 0; q < l.now.size();) {
+    size_t sp = l.now.find(' ', q); if (sp == std::string::npos) sp = l.now.size();
+    if (sp > q) words.push_back(l.now.substr(q, sp - q));
+    q = sp + 1;
+  }
+  if (words.empty()) return false;
+  // Each word's start: the line's first 90% shared by length (a word's letters, plus 2 for the breath between words).
+  const float span = (l.end_ms - l.start_ms) * 0.9f;
+  float total = 0; for (const auto& w : words) total += (float)w.size() + 2.0f;
+  std::vector<float> at(words.size() + 1);
+  at[0] = (float)l.start_ms;
+  for (size_t i = 0; i < words.size(); ++i) at[i + 1] = at[i] + span * ((float)words[i].size() + 2.0f) / total;
+  const float now = (float)l.at_ms;
+  const float gh = std::max(1.0f, y1 - y0), gw = std::max(1.0f, x1 - x0);
+  static const float kSize[3] = {0.034f, 0.042f, 0.052f};
+  const bool big = g_saved.lyrics_style == 3;
+  const float px = std::max(12.0f, std::round(gh * kSize[std::clamp(g_saved.caption_size, 0, 2)] * (big ? 1.7f : 1.15f)));
+  ImGui::PushFont(nullptr, px);
+  ImFont* f = ImGui::GetFont();
+  const float space = f->CalcTextSizeA(px, FLT_MAX, 0, " ").x, maxw = gw * 0.80f;
+  // lay the words out in rows no wider than maxw
+  struct Word { float x, w; int row; };
+  std::vector<Word> lay(words.size());
+  std::vector<float> row_w(1, 0.0f);
+  for (size_t i = 0; i < words.size(); ++i) {
+    const float w = f->CalcTextSizeA(px, FLT_MAX, 0, words[i].c_str()).x;
+    if (row_w.back() > 0 && row_w.back() + space + w > maxw) row_w.push_back(0.0f);
+    lay[i] = {row_w.back() + (row_w.back() > 0 ? space : 0.0f), w, (int)row_w.size() - 1};
+    row_w.back() = lay[i].x + w;
+  }
+  const float lh = px * 1.25f, block = lh * row_w.size();
+  const float top = big ? y0 + (gh - block) / 2 : g_saved.caption_top ? y0 + gh * 0.06f : y1 - gh * 0.08f - block;
+  ImGui::SetNextWindowPos(ImVec2(x0, y0), ImGuiCond_Always);
+  ImGui::SetNextWindowSize(ImVec2(gw, gh), ImGuiCond_Always);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+  if (ImGui::Begin("##media_lyrics_words", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoBackground |
+                   ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoMove)) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    if (!big) {   // a soft band behind the rows, as the lines' own
+      float widest = 0; for (float w : row_w) widest = std::max(widest, w);
+      dl->AddRectFilled(ImVec2(x0 + (gw - widest) / 2 - px * 0.5f, top - px * 0.15f), ImVec2(x0 + (gw + widest) / 2 + px * 0.5f, top + block + px * 0.1f),
+                        IM_COL32(8, 8, 10, 170), px * 0.2f);
+    }
+    for (size_t i = 0; i < words.size(); ++i) {
+      const float rx = x0 + (gw - row_w[lay[i].row]) / 2 + lay[i].x, ry = top + lay[i].row * lh;
+      const float k = std::clamp((now - at[i]) / std::max(1.0f, at[i + 1] - at[i]), 0.0f, 1.0f);   // 0 not yet, 1 sung
+      const bool sung = now >= at[i];
+      ImU32 col = sung ? kGoldU : IM_COL32(255, 255, 255, 235);
+      float dy = 0, scale = 1.0f;
+      if (g_saved.lyrics_style == 2 && sung && k < 1.0f) {   // bounce: up and back down over the word, a little bigger
+        const float b = std::sin(k * 3.14159f);
+        dy = -b * px * 0.35f; scale = 1.0f + 0.18f * b;
+      }
+      if (g_saved.lyrics_style == 3) {   // big: a word appears as it is sung, rising into place
+        if (!sung) continue;
+        const float in = std::clamp((now - at[i]) / 180.0f, 0.0f, 1.0f);
+        dy = (1.0f - in) * px * 0.4f;
+        col = IM_COL32(255, 255, 255, (int)(255 * in));
+        if (k < 1.0f) col = IM_COL32(255, 220, 120, (int)(255 * in));
+      }
+      const float sz = px * scale, wx = rx - (lay[i].w * (scale - 1.0f)) / 2;
+      dl->AddText(f, sz, ImVec2(std::round(wx + px * 0.05f), std::round(ry + dy + px * 0.06f)), IM_COL32(0, 0, 0, 200), words[i].c_str());
+      if (g_saved.lyrics_style == 1 && sung && k < 1.0f) {   // karaoke: the word fills from the left as it is sung
+        dl->AddText(f, sz, ImVec2(std::round(wx), std::round(ry + dy)), IM_COL32(255, 255, 255, 235), words[i].c_str());
+        dl->PushClipRect(ImVec2(wx, ry - px), ImVec2(wx + lay[i].w * k, ry + px * 2), true);
+        dl->AddText(f, sz, ImVec2(std::round(wx), std::round(ry + dy)), kGoldU, words[i].c_str());
+        dl->PopClipRect();
+      } else {
+        dl->AddText(f, sz, ImVec2(std::round(wx), std::round(ry + dy)), col, words[i].c_str());
+      }
+    }
+    if (!big && !l.next.empty()) {   // the next line, small and dim under the block
+      const float npx = std::round(px * 0.7f);
+      const ImVec2 ts = f->CalcTextSizeA(npx, FLT_MAX, 0, l.next.c_str());
+      dl->AddText(f, npx, ImVec2(std::round(x0 + (gw - ts.x) / 2), std::round(top + block + px * 0.15f)), IM_COL32(200, 200, 210, 170), l.next.c_str());
+    }
+  }
+  ImGui::End();
+  ImGui::PopStyleVar(2);
+  ImGui::PopFont();
+  return true;
+}
+
 void draw_captions(float x0, float y0, float x1, float y1) {
   if (!md::captions() && !host::media::lyrics::enabled()) return;
+  if (draw_lyrics_words(x0, y0, x1, y1)) return;
   static std::string shown, shown_next;
   static double changed = 0, alpha = 0;
   std::string now = md::captions() ? md::caption_text() : std::string(), next;
@@ -1525,7 +1701,7 @@ void draw(float x0, float y0, float x1, float y1) {
     }
   }
   draw_captions(x0, y0, x1, y1);
-  if (g_open.load()) draw_panel(x0, y0, x1, y1);
+  if (g_open.load()) { draw_panel(x0, y0, x1, y1); if (g_saved.overlay) draw_overlay(x0, y0, x1, y1, true); }
   else { draw_overlay(x0, y0, x1, y1); draw_closed(x0, y0, x1, y1); }
 }
 
