@@ -242,6 +242,10 @@ void save() {
 // The big one fills the game's window. Screen pixels (the media window is its own top-level window).
 void place_windows() {
 #ifdef _WIN32
+  static RECT last_game{};
+  static int last_corner = -1, last_size = -1;
+  static bool user_placed = false;
+  static int user_rect[4] = {};
   HWND h = (HWND)host::window_native();
   // hidden test runs: the window is never shown, its place is worked out all the same (pictures of the small window)
   if (!h || (!IsWindowVisible(h) && !host::test_env::getenv("MELEE_TEST_MEDIA"))) return;
@@ -254,10 +258,19 @@ void place_windows() {
   const int sw = (int)(w * share[g_saved.size]), sh = sw * 9 / 16, m = std::max(12, w / 80);
   const bool right = g_saved.corner == 1 || g_saved.corner == 3, bottom = g_saved.corner >= 2;
   const int x = right ? br.x - m - sw : tl.x + m, y = bottom ? br.y - m - sh : tl.y + m;
-  md::set_small_rect(x, y, x + sw, y + sh);
+  const RECT game{tl.x, tl.y, br.x, br.y};
+  if (last_game.left != game.left || last_game.top != game.top || last_game.right != game.right ||
+      last_game.bottom != game.bottom || last_corner != g_saved.corner || last_size != g_saved.size)
+    user_placed = false;
+  last_game = game; last_corner = g_saved.corner; last_size = g_saved.size;
+  if (md::take_moved_rect(user_rect)) {
+    user_placed = true;
+    host::log("media: small window moved to %d,%d %dx%d", user_rect[0], user_rect[1],
+              user_rect[2] - user_rect[0], user_rect[3] - user_rect[1]);
+  }
+  if (user_placed) md::set_small_rect(user_rect[0], user_rect[1], user_rect[2], user_rect[3]);
+  else md::set_small_rect(x, y, x + sw, y + sh);
   md::set_big_rect(tl.x, tl.y, br.x, br.y);
-  int moved[4];
-  if (md::take_moved_rect(moved)) host::log("media: small window moved to %d,%d %dx%d", moved[0], moved[1], moved[2] - moved[0], moved[3] - moved[1]);
 #endif
 }
 

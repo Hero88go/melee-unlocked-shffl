@@ -435,7 +435,7 @@ RECT parked() {
   const int vx = GetSystemMetrics(SM_XVIRTUALSCREEN), vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
   return RECT{vx - 3000, vy - 2000, vx - 3000 + 256, vy - 2000 + 144};   // tiny: YouTube then sends its smallest video
 }
-constexpr int kGrip = 6;      // the small window's edge: drag to move, corners to size
+constexpr int kGrip = 10;     // a visible edge wide enough to grab: drag to move, corners to size
 void layout_views() {
   RECT c; GetClientRect(g_win, &c);
   const bool browse = g_mode == Mode::Browse;
