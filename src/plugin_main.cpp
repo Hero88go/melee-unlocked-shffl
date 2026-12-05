@@ -62,7 +62,8 @@ std::wstring plugin_dir() { return H ? std::wstring(H->plugin_dir()) : std::wstr
 namespace {
 namespace md = host::media;
 
-// The game's Direct / Friends connection (1) and arena room (2), as the built-in feature's link pollers saw them.
+// The game's Direct / Friends connection (1), arena room (2) and party (3: its Friends lobby or Doubles home, games
+// from 1.0.61; older games answer 0), as the built-in feature's link pollers saw them.
 void link_poll(int kind) {
   uint8_t self = 0xFE;
   if (!H->link_up(kind, &self)) { md::clear_link(kind); return; }
@@ -77,16 +78,18 @@ void link_poll(int kind) {
   };
   md::set_link(link);
 }
-// The built-in order: the arena room's poller, then the Direct connection's (an arena link covers a Direct one).
+// The order: the party's poller (it outlives each match: the party stays in sync through rematches and requeues),
+// then the arena room's, then the Direct connection's (an arena link covers a Direct one).
+void poll_party() { link_poll(3); }
 void poll_arena() { link_poll(2); }
 void poll_direct() { link_poll(1); }
-const bool g_pollers = (md::add_link_poller(&poll_arena), md::add_link_poller(&poll_direct), true);
+const bool g_pollers = (md::add_link_poller(&poll_party), md::add_link_poller(&poll_arena), md::add_link_poller(&poll_direct), true);
 
-// The Library stream's link: the arena room's, else the Direct connection's (the same order as Together's).
+// The Library stream's link: the party's, else the arena room's, else the Direct connection's (Together's order).
 // It carries only the stream's rendezvous ('MUS'); the audio goes peer to peer between the stream helpers.
 void stream_link_poll() {
   stream_ctl::LinkInfo info;
-  for (int kind : {2, 1}) {
+  for (int kind : {3, 2, 1}) {
     uint8_t self = 0xFE;
     if (!H->link_up(kind, &self)) continue;
     info.kind = kind;

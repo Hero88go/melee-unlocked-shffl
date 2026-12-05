@@ -1136,13 +1136,15 @@ void add_link_poller(void (*poll)()) { pollers().push_back(poll); }
 void set_link(const Link& link) {
   ensure_started();
   std::lock_guard<std::mutex> lk(g_mu);
-  // An arena room covers everyone in it: a Direct connection inside it (two of its fighters) never replaces it.
+  // The party covers its players through every match it plays: no match or arena link replaces it. An arena room
+  // covers everyone in it: a Direct connection inside it (two of its fighters) never replaces it.
+  if (g_link.up && g_link.kind == 3 && link.kind != 3) return;
   if (g_link.up && g_link.kind == 2 && link.kind == 1) return;
   if (g_link.up && g_link.kind == link.kind && g_link.self == link.self) { g_link.send = link.send; g_link.name = link.name; return; }
   g_link = link;
   g_link.up = true;
   g_session.reset(link.self);
-  host::log("media: together linked (%s, me %u)", link.kind == 2 ? "arena room" : "direct", link.self);
+  host::log("media: together linked (%s, me %u)", link.kind == 3 ? "party" : link.kind == 2 ? "arena room" : "direct", link.self);
 }
 void clear_link(int kind) {
   std::lock_guard<std::mutex> lk(g_mu);
