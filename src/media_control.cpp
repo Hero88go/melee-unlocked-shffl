@@ -131,6 +131,10 @@ std::deque<std::pair<int, uint8_t>> g_left;
 
 Source resolve_locked() {
   if (g_choice != Source::Auto) return g_choice;
+  // Auto follows what plays now (owner 12-06: Spotify playing should show without opening the page and picking it):
+  // the media window when it plays, else whatever Windows says is playing (the Spotify app first), then what is open.
+  if (!g_win.id.empty() && g_win.playing) return Source::Window;
+  if (g_sys.found && g_sys.playing) return g_sys.spotify ? Source::SpotifyApp : Source::Other;
   if (!g_win.id.empty()) return Source::Window;
   if (g_spotify_open) return Source::SpotifyApp;
   if (g_sys.found) return Source::Other;
@@ -313,7 +317,7 @@ void on_report(const std::string& s) {
     // A pick in browse: played in the window, small, the way it was asked.
     json load = {{"cmd", "load"}, {"service", jv(j, "service", "")}, {"kind", jv(j, "kind", "")}, {"id", jv(j, "id", "")}, {"pos", 0}, {"play", true}};
     g_out.push_back(load.dump());
-    g_choice = Source::Window;
+    if (g_choice != Source::Auto) g_choice = Source::Window;
     {
       const Result r{jv(j, "service", ""), jv(j, "kind", ""), jv(j, "id", ""), "", "", ""};
       const int at = std::min<int>(g_queue.current < 0 ? 0 : g_queue.current + 1, (int)g_queue.items.size());
@@ -350,7 +354,7 @@ void on_report(const std::string& s) {
     g_queue.current = start;
     const Result& r = g_queue.items[start];
     g_out.push_back(json({{"cmd", "load"}, {"service", r.service}, {"kind", r.kind}, {"id", r.id}, {"pos", 0}, {"play", true}, {"title", r.title}}).dump());
-    g_choice = Source::Window;
+    if (g_choice != Source::Auto) g_choice = Source::Window;
   } else if (t == "rect") {
     const auto r = jv(j, "rect", json::array());
     if (r.size() == 4) { for (int i = 0; i < 4; ++i) g_moved_rect[i] = r[i].is_number() ? r[i].get<int>() : 0; g_moved = true; }
@@ -931,7 +935,7 @@ void load(const std::string& service, const std::string& kind, const std::string
   if (!msync::valid_id(sv, k, id)) return;
   {
     std::lock_guard<std::mutex> lk(g_mu);
-    g_choice = Source::Window;
+    if (g_choice != Source::Auto) g_choice = Source::Window;
     g_idle_closed = false;
   }
   queue_window({{"cmd", "load"}, {"service", service}, {"kind", kind}, {"id", id}, {"pos", pos}, {"play", play}});
@@ -948,7 +952,7 @@ void fetch_list(msync::Service service, const std::string& kind, const std::stri
     g_list_then = then;
     g_list_start = start;
     g_queue.loading = true;
-    g_choice = Source::Window;
+    if (g_choice != Source::Auto) g_choice = Source::Window;
   }
   queue_window({{"cmd", "list"}, {"service", service == msync::Service::YouTube ? "youtube" : "spotify"}, {"kind", kind}, {"id", id}});
 }
@@ -1234,11 +1238,9 @@ void together_pass_remote(uint8_t peer) {
 
 void tick() {
   for (auto poll : pollers()) poll();   // the rooms set or clear their links (cheap: a few checks)
-  if (!g_run.load(std::memory_order_relaxed)) {
-    // Nothing started yet: a test script may start it.
-    if (!host::test_env::getenv("MELEE_TEST_MEDIA")) return;
-    ensure_started();
-  }
+  // Started with the game (owner 12-06): Windows' media controls are watched from the first frame, so music already
+  // playing (Spotify) shows on its own. The media window still opens only when something needs it.
+  if (!g_run.load(std::memory_order_relaxed)) ensure_started();
   // Test script (MELEE_TEST_MEDIA="<frame>:<action>[:arg];..."), hidden runs only.
   {
     static std::vector<std::pair<uint32_t, std::string>> script;
