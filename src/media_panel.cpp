@@ -954,8 +954,11 @@ void draw_panel(float x0, float y0, float x1, float y1) {
       const stream_ctl::View lib = stream_ctl::view();
       if (g_page >= pages) g_page = 0;
       { static int logged = -1; if (g_page != logged) { if (logged >= 0) host::log("media: panel page %d", g_page); logged = g_page; } }
-      if (ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadL2, false)) { g_page = (g_page + pages - 1) % pages; g_focus_first = true; }
-      if (ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadR2, false)) { g_page = (g_page + 1) % pages; g_focus_first = true; }
+      // While a controller binding is being picked, the buttons belong to it (MicrowavedFurby 12-10: R + D-pad Down
+      // turned the page and B closed the panel instead of being recorded).
+      const bool picking = g_bind >= 0;
+      if (!picking && (ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadL2, false))) { g_page = (g_page + pages - 1) % pages; g_focus_first = true; }
+      if (!picking && (ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadR2, false))) { g_page = (g_page + 1) % pages; g_focus_first = true; }
       {
         ImGui::PushFont(nullptr, font_size(12 * u));
         static const char* names[] = {"NOW", "UP NEXT", "FIND", "TOGETHER", "LIBRARY"};
@@ -1112,7 +1115,7 @@ void draw_panel(float x0, float y0, float x1, float y1) {
             row_label(names[k]);
             ImGui::SameLine();
             const std::string label = (g_bind == k ? std::string(g_bind_phase ? "Hold your buttons, then let go" : "Let go of every button") : pad_name(g_saved.pad[k])) + "##pad" + std::to_string(k);
-            if (radio(label.c_str(), g_bind == k)) { g_bind = k; g_bind_phase = 0; g_bind_until = ImGui::GetTime() + 6.0; }
+            if (radio(label.c_str(), g_bind == k) && (g_bind < 0 || !ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown, false))) { g_bind = k; g_bind_phase = 0; g_bind_until = ImGui::GetTime() + 6.0; }
             const bool is_default = k <= MU_PAD_NEXT ? g_saved.pad[k] == (k ? 0x0002u : 0x0001u) : g_saved.pad[k] == 0;
             if (!is_default && g_bind != k) {
               ImGui::SameLine();
@@ -1337,7 +1340,7 @@ void draw_panel(float x0, float y0, float x1, float y1) {
       ImGui::Dummy(ImVec2(0, 2 * u));
       text("L / R: Page   B: Close   F3: SHFFL", 10 * u, kSoft);
     }
-    if (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)) {
+    if (g_bind < 0 && ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)) {
       if (g_keyboard) { g_keyboard = false; g_focus_first = true; }
       else close = true;
     }
